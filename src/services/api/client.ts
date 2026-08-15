@@ -1,5 +1,7 @@
 import type { ApiPaginated } from "./types"
 
+export const TOKEN_STORAGE_KEY = "NABAT_SAAS_TOKEN"
+
 export const USE_BACKEND_API: boolean =
   (import.meta.env.VITE_USE_BACKEND_API ?? "false") === "true"
 
@@ -19,6 +21,8 @@ export interface ApiRequestOptions extends RequestInit {
   timeoutMs?: number
   query?: Record<string, string | number | boolean | null | undefined>
   signal?: AbortSignal
+  /** Inclure Authorization token (défaut true) pour appels authentifiés. */
+  withAuth?: boolean
 }
 
 export class ApiError extends Error {
@@ -32,6 +36,37 @@ export class ApiError extends Error {
     this.url = url
     this.responseBody = body
     this.name = "ApiError"
+  }
+}
+
+let onUnauthorizedCallback: (() => void) | null = null
+
+export function setOnUnauthorized(cb: (() => void) | null): void {
+  onUnauthorizedCallback = cb
+}
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    else localStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // ignore storage errors (private mode...)
+  }
+}
+
+export function clearStoredAuth(): void {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // ignore
   }
 }
 
@@ -59,8 +94,14 @@ export async function apiFetch<T = unknown>(
     throw new ApiError(503, path, "VITE_API_BASE_URL is not set")
   }
 
-  const { timeoutMs = API_TIMEOUT_MS, query, headers, signal: userSignal, ...initRest } =
-    options
+  const {
+    timeoutMs = API_TIMEOUT_MS,
+    query,
+    headers,
+    signal: userSignal,
+    withAuth = true,
+    ...initRest
+  } = options
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -80,6 +121,14 @@ export async function apiFetch<T = unknown>(
         mergedHeaders.set(k, v)
       }
     }
+
+    if (withAuth && !mergedHeaders.has("Authorization")) {
+      const token = getStoredToken()
+      if (token) {
+        mergedHeaders.set("Authorization", `Token ${token}`)
+      }
+    }
+
     if (
       initRest.body &&
       !(initRest.body instanceof FormData) &&
@@ -89,10 +138,14 @@ export async function apiFetch<T = unknown>(
       mergedHeaders.set("Content-Type", "application/json")
     }
 
+    const credentialsValue: RequestCredentials | undefined = mergedHeaders.has("Authorization")
+      ? undefined
+      : (initRest as any).credentials ?? undefined
+
     const resp = await fetch(url, {
       ...initRest,
       headers: mergedHeaders,
-      credentials: "include",
+      credentials: credentialsValue ?? (withAuth ? "omit" : "same-origin"),
       signal: combinedSignal,
     })
 
@@ -106,6 +159,20 @@ export async function apiFetch<T = unknown>(
       } catch {
         body = undefined
       }
+    }
+
+    if (resp.status === 401) {
+      // Session token invalide / expiré
+      if (withAuth) clearStoredAuth()
+      const cb = onUnauthorizedCallback
+      // Defer pour ne pas bloquer le throw de l'appelant
+      queueMicrotask(() => {
+        try {
+          cb?.()
+        } catch {
+          /* ignore */
+        }
+      })
     }
 
     if (!resp.ok) {

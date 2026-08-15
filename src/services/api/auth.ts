@@ -1,7 +1,16 @@
 import type { DemoUser } from "@/lib/demo-auth"
-import { DEMO_CREDENTIALS } from "@/lib/demo-auth"
-import { apiFetch, USE_BACKEND_API, fallbackWarn } from "./client"
+import { DEMO_CREDENTIALS, STORAGE_KEY as DEMO_USER_STORAGE_KEY } from "@/lib/demo-auth"
+import {
+  apiFetch,
+  USE_BACKEND_API,
+  fallbackWarn,
+  setStoredToken,
+  clearStoredAuth,
+  ApiError,
+} from "./client"
 import type { ApiCurrentUser, ApiCurrentUserRaw, ApiUserRole } from "./types"
+
+export type { ApiCurrentUser, ApiUserRole }
 
 const DEFAULT_DEMO_USER: DemoUser = {
   name: "Staff User",
@@ -13,6 +22,11 @@ export type ApiAuthResult = {
   user: DemoUser | null
   raw: ApiCurrentUser | null
 }
+
+export type BackendLoginResult =
+  | { success: true; kind: "backend"; token: string; user: DemoUser; raw: ApiCurrentUser | null }
+  | { success: false; kind: "backend"; error: string; code: "invalid" | "forbidden" | "error" }
+  | { success: boolean; kind: "demo"; error?: string }
 
 function resolveRole(raw: ApiCurrentUserRaw): ApiUserRole {
   const g = raw.groups
@@ -60,6 +74,143 @@ function normalizeUser(raw: ApiCurrentUserRaw | ApiCurrentUserRaw[] | null | und
   }
 }
 
+export function persistDemoUser(user: DemoUser): void {
+  try {
+    localStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(user))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearDemoUserStorage(): void {
+  try {
+    localStorage.removeItem(DEMO_USER_STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+export function getStoredDemoUser(): DemoUser | null {
+  try {
+    const s = localStorage.getItem(DEMO_USER_STORAGE_KEY)
+    if (!s) return null
+    return JSON.parse(s) as DemoUser
+  } catch {
+    clearDemoUserStorage()
+    return null
+  }
+}
+
+type ApiLoginRequestBody = { username: string; password: string }
+type ApiLoginResponseBody =
+  | { token?: string; access?: string; key?: string }
+  | { token?: string; user?: ApiCurrentUserRaw; access?: string; key?: string }
+  | unknown
+
+function extractLoginToken(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null
+  const b = body as Record<string, unknown>
+  const tk = b.token ?? b.access ?? b.key
+  if (typeof tk === "string" && tk.length > 0) return tk
+  return null
+}
+
+function extractLoginUser(body: unknown): ApiCurrentUser | null {
+  if (!body || typeof body !== "object") return null
+  const b = body as Record<string, unknown>
+  const rawUser = (b.user ?? b.profile ?? b.account ?? b) as ApiCurrentUserRaw | undefined
+  if (!rawUser) return null
+  return normalizeUser(rawUser)
+}
+
+export async function backendLogin(
+  username: string,
+  password: string
+): Promise<BackendLoginResult> {
+  if (!USE_BACKEND_API) {
+    return { success: false, kind: "demo", error: "Backend API disabled" }
+  }
+  const payload: ApiLoginRequestBody = { username: username.trim(), password }
+  try {
+    const resp = await apiFetch<ApiLoginResponseBody>("/auth/login/", {
+      method: "POST",
+      withAuth: false,
+      body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json" },
+    })
+    const token = extractLoginToken(resp)
+    if (!token) {
+      return {
+        success: false,
+        kind: "backend",
+        error: "Invalid response from server (missing token).",
+        code: "error",
+      }
+    }
+    const normalized = extractLoginUser(resp)
+    setStoredToken(token)
+    const demo: DemoUser = normalized
+      ? {
+          name: normalized.fullName || normalized.username || DEFAULT_DEMO_USER.name,
+          email: normalized.email || username,
+        }
+      : { name: username, email: username }
+    persistDemoUser(demo)
+    return { success: true, kind: "backend", token, user: demo, raw: normalized }
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 401) {
+        return { success: false, kind: "backend", error: "Invalid credentials", code: "invalid" }
+      }
+      if (err.status === 403) {
+        return {
+          success: false,
+          kind: "backend",
+          error: "Staff or OrderDesk access required",
+          code: "forbidden",
+        }
+      }
+      if (err.status === 400) {
+        // DRF validation errors — collect if possible, default to invalid
+        const rb = err.responseBody
+        let msg = "Invalid credentials"
+        if (rb && typeof rb === "object") {
+          const vals = Object.values(rb as Record<string, unknown>)
+            .flatMap((v) => (Array.isArray(v) ? v : [v]))
+            .filter((v) => typeof v === "string") as string[]
+          if (vals.length > 0) msg = vals.map((s) => String(s)).join(" ")
+        }
+        return { success: false, kind: "backend", error: msg || "Invalid credentials", code: "invalid" }
+      }
+      return {
+        success: false,
+        kind: "backend",
+        error: `Login failed (${err.status}). Try again later.`,
+        code: "error",
+      }
+    }
+    return {
+      success: false,
+      kind: "backend",
+      error: "Network error. Please try again.",
+      code: "error",
+    }
+  }
+}
+
+export async function backendLogout(): Promise<void> {
+  if (USE_BACKEND_API) {
+    try {
+      await apiFetch("/auth/logout/", { method: "POST", withAuth: true })
+    } catch (err) {
+      // On ne casse pas le logout local si l'API échoue
+      console.warn("[auth] backend logout call failed, clearing local anyway", err)
+    }
+  }
+  clearStoredAuth()
+  clearDemoUserStorage()
+}
+
 export async function fetchMe(
   notify?: (title: string, message: string, variant?: "default" | "destructive") => void
 ): Promise<ApiAuthResult> {
@@ -70,6 +221,7 @@ export async function fetchMe(
     const raw = await apiFetch<ApiCurrentUserRaw | ApiCurrentUserRaw[]>("/auth/me/", {
       method: "GET",
       query: { page: 1 },
+      withAuth: true,
     })
     const normalized = normalizeUser(raw)
     if (!normalized || !normalized.username) {
@@ -81,10 +233,9 @@ export async function fetchMe(
     }
     return { kind: "backend", user: demo, raw: normalized }
   } catch (err) {
-    const status = err instanceof (globalThis as any).ApiError
-      ? (err as any).status
-      : (err as any)?.status
+    const status = err instanceof ApiError ? err.status : (err as any)?.status
     if (status === 401 || status === 403) {
+      if (status === 401) clearStoredAuth()
       return { kind: "none", user: null, raw: null }
     }
     return fallbackWarn("auth/me", { kind: "demo", user: DEFAULT_DEMO_USER, raw: null }, err, notify)

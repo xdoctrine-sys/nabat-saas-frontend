@@ -86,7 +86,8 @@ export function LoginForm({
         </CardContent>
       </Card>
       <div className="text-balance text-center text-xs text-muted-foreground">
-        Demo mode. Use <span className="font-medium text-foreground">staff@nabat.demo</span> /{" "}
+        Sign in with your Nabat staff account. Demo credentials (when enabled):{" "}
+        <span className="font-medium text-foreground">staff@nabat.demo</span> /{" "}
         <span className="font-medium text-foreground">demo123</span>
       </div>
     </div>

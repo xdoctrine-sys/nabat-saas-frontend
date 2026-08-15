@@ -1,16 +1,25 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import {
   DEMO_CREDENTIALS,
-  STORAGE_KEY,
+  STORAGE_KEY as DEMO_USER_STORAGE_KEY,
   type DemoUser,
 } from "@/lib/demo-auth"
-import { fetchMe } from "@/services/api/auth"
-import { USE_BACKEND_API } from "@/services/api/client"
+import {
+  backendLogin,
+  backendLogout,
+  fetchMe,
+  clearDemoUserStorage,
+  persistDemoUser,
+  getStoredDemoUser,
+  type BackendLoginResult,
+} from "@/services/api/auth"
+import { USE_BACKEND_API, setOnUnauthorized } from "@/services/api/client"
+import { useLocation, useNavigate } from "react-router-dom"
 
 interface AuthContextType {
   user: DemoUser | null
   isAuthenticated: boolean
-  login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>
+  login: (emailOrUsername: string, password: string) => Promise<{ success: boolean; error?: string }>
   logout: () => void
   backendUserKind: "none" | "backend" | "demo"
 }
@@ -20,23 +29,32 @@ const AuthContext = createContext<AuthContextType | null>(null)
 function AuthProviderInner({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<DemoUser | null>(null)
   const [backendUserKind, setBackendUserKind] = useState<"none" | "backend" | "demo">("demo")
+  const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
     let cancelled = false
-    const stored = localStorage.getItem(STORAGE_KEY)
-    let initialUser: DemoUser | null = null
-    if (stored) {
+    let initialUser: DemoUser | null = getStoredDemoUser()
+    if (initialUser) setUser(initialUser)
+
+    setOnUnauthorized(() => {
+      if (cancelled) return
+      // Token invalide / expiré sur un appel API → logout et redirect /login
+      clearDemoUserStorage()
+      setUser(null)
+      setBackendUserKind("none")
       try {
-        initialUser = JSON.parse(stored) as DemoUser
+        navigate("/login", { replace: true, state: { from: location } })
       } catch {
-        localStorage.removeItem(STORAGE_KEY)
+        /* ignore navigate errors */
       }
-    }
-    if (initialUser) {
-      setUser(initialUser)
-    }
+    })
+
     if (!USE_BACKEND_API) {
-      return
+      return () => {
+        cancelled = true
+        setOnUnauthorized(null)
+      }
     }
     ;(async () => {
       try {
@@ -50,18 +68,14 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
                 name: res.user.name,
                 email: res.user.email || prev?.email || DEMO_CREDENTIALS.email,
               }
-              try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-              } catch {}
+              persistDemoUser(next)
               return next
             }
             return prev ?? res.user
           })
         } else if (res.kind === "none") {
           setUser(null)
-          try {
-            localStorage.removeItem(STORAGE_KEY)
-          } catch {}
+          clearDemoUserStorage()
         }
       } catch (err) {
         if (cancelled) return
@@ -70,28 +84,55 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     })()
     return () => {
       cancelled = true
+      setOnUnauthorized(null)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const login = async (email: string, password: string) => {
-    await new Promise((resolve) => setTimeout(resolve, 400))
-
-    if (email !== DEMO_CREDENTIALS.email || password !== DEMO_CREDENTIALS.password) {
-      return { success: false, error: "Invalid email or password." }
+  const login = async (emailOrUsername: string, password: string) => {
+    if (USE_BACKEND_API) {
+      const res: BackendLoginResult = await backendLogin(emailOrUsername, password)
+      if (res.success && res.kind === "backend") {
+        setBackendUserKind("backend")
+        setUser(res.user)
+        return { success: true }
+      }
+      if (!res.success && res.kind === "backend") {
+        return { success: false, error: res.error }
+      }
+      // Fallback demo uniquement si backend désactivé (ne devrait pas arriver ici)
     }
 
+    // Legacy demo login (si USE_BACKEND_API=false ou fallback demo error non backend)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    if (emailOrUsername !== DEMO_CREDENTIALS.email || password !== DEMO_CREDENTIALS.password) {
+      return { success: false, error: "Invalid email or password." }
+    }
     const demoUser: DemoUser = {
       name: "Staff User",
       email: DEMO_CREDENTIALS.email,
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(demoUser))
+    persistDemoUser(demoUser)
+    setBackendUserKind("demo")
     setUser(demoUser)
     return { success: true }
   }
 
   const logout = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    ;(async () => {
+      try {
+        await backendLogout()
+      } catch {
+        /* déjà géré en interne */
+      }
+    })()
     setUser(null)
+    setBackendUserKind("none")
+    try {
+      void DEMO_USER_STORAGE_KEY
+    } catch {
+      /* noop */
+    }
   }
 
   return (
