@@ -1,0 +1,92 @@
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
+import { fileURLToPath, URL } from 'node:url'
+
+const versionTag =
+  process.env.VITE_PWA_VERSION ??
+  process.env.NABAT_APP_VERSION ??
+  `v0.0.0-dev-${Math.floor(Date.now() / 86400000)}`
+
+export default defineConfig({
+  plugins: [
+    react({
+      fastRefresh: false,
+    } as any),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'prompt',
+      includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
+      manifest: {
+        id: '/',
+        name: process.env.VITE_PWA_APP_NAME ?? 'Nabat SaaS',
+        short_name: process.env.VITE_PWA_SHORT_NAME ?? 'Nabat',
+        description:
+          process.env.VITE_PWA_DESCRIPTION ??
+          'Nabat Plants, Pots and Garden Care SaaS — Qatar',
+        theme_color: process.env.VITE_PWA_THEME_COLOR ?? '#1E784B',
+        background_color: process.env.VITE_PWA_BG_COLOR ?? '#ffffff',
+        start_url: process.env.VITE_PWA_START_URL ?? '/',
+        display: (process.env.VITE_PWA_DISPLAY as
+          | 'standalone'
+          | 'fullscreen'
+          | 'minimal-ui'
+          | 'browser') ?? 'standalone',
+        orientation: 'portrait',
+        lang: 'en',
+        icons: [
+          {
+            src: '/pwa/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa/maskable-icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg,jpeg,woff2}'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'nabat-assets',
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 60 * 60 * 24 * 14,
+              },
+            },
+          },
+        ],
+      },
+      selfDestroying: false,
+      useCredentials: false,
+    }),
+  ],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  define: {
+    __NABAT_APP_VERSION__: JSON.stringify(versionTag),
+  },
+  server: {
+    port: 5190,
+    strictPort: true,
+    hmr: false,
+  },
+})

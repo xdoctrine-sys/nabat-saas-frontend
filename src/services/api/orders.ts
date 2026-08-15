@@ -1,0 +1,476 @@
+import type { DemoOrder, OrderStatus } from "@/data/demo-orders"
+import { ORDER_STATUSES } from "@/data/demo-orders"
+import {
+  buildDemoOrderActivity,
+  buildDemoOrderDetail,
+  type DemoOrderDetail,
+  type OrderActivityEvent,
+} from "@/data/demo-order-details"
+import { demoOrders as fallbackOrders } from "@/data/demo-orders"
+import type { Delivery } from "@/lib/delivery-permissions"
+import {
+  apiFetch,
+  USE_BACKEND_API,
+  fallbackWarn,
+  isPaginated,
+} from "./client"
+import type {
+  ApiOrderAddonRaw,
+  ApiOrderDetailRaw,
+  ApiOrderItemRaw,
+  ApiOrderStatus,
+  ApiOrderSummary,
+  ApiTimelineEventRaw,
+} from "./types"
+
+const BACKEND_TO_FRONTEND_STATUS: Record<ApiOrderStatus | string, OrderStatus> = {
+  new_order: "New",
+  pending: "Confirmed",
+  processing: "Preparing",
+  preparing: "Preparing",
+  shipping: "Out for Delivery",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+  refunded: "Cancelled",
+}
+
+function statusFromBackend(status: string | null | undefined): OrderStatus {
+  if (!status) return "New"
+  const mapped = BACKEND_TO_FRONTEND_STATUS[status]
+  if (mapped) return mapped
+  const match = ORDER_STATUSES.find(
+    (s) => s.toLowerCase() === status.toLowerCase().replace(/_/g, " ")
+  )
+  return match ?? "New"
+}
+
+function toDate(v: string | number | Date | null | undefined): Date {
+  if (v == null) return new Date()
+  if (v instanceof Date) return v
+  const d = new Date(v)
+  return Number.isNaN(d.getTime()) ? new Date() : d
+}
+
+function toNumber(v: string | number | null | undefined, fallback = 0): number {
+  if (v == null || v === "") return fallback
+  if (typeof v === "number") return v
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+
+function tryParseJson<T>(v: unknown, fallback: T): T {
+  if (v == null) return fallback
+  if (typeof v !== "string") return v as unknown as T
+  if (!v.length) return fallback
+  const trimmed = v.trim()
+  if (!trimmed) return fallback
+  const first = trimmed[0]
+  if (first !== "{" && first !== "[" && first !== '"' && !/^-?\d/.test(trimmed)) {
+    return fallback as T
+  }
+  try {
+    return JSON.parse(trimmed) as T
+  } catch {
+    return fallback
+  }
+}
+
+function parseCustomerString(
+  raw: ApiOrderDetailRaw
+): { name: string; phone: string; email: string | null } {
+  const fromField = (v: unknown): { name?: string; phone?: string; email?: string | null } | null => {
+    if (!v) return null
+    if (typeof v === "object") {
+      const obj = v as Record<string, unknown>
+      return {
+        name: String(obj.name ?? obj.customerName ?? obj.customer_name ?? ""),
+        phone: String(obj.phone ?? obj.mobile ?? obj.customerPhone ?? obj.customer_phone ?? ""),
+        email: (obj.email as string | null) ?? null,
+      }
+    }
+    return null
+  }
+  const obj = fromField(tryParseJson<unknown>(raw.customer ?? null, null))
+  if (obj) {
+    return {
+      name: obj.name || raw.customerName || raw.customer_name || "",
+      phone:
+        obj.phone || raw.customerPhone || raw.customer_phone || raw.mobileNumber || raw.mobile_number || "",
+      email: obj.email || raw.email || null,
+    }
+  }
+  return {
+    name: raw.customerName || raw.customer_name || (typeof raw.customer === "string" ? raw.customer : "") || "Customer",
+    phone:
+      raw.customerPhone || raw.customer_phone || raw.mobileNumber || raw.mobile_number || "",
+    email: raw.email || null,
+  }
+}
+
+function parseAddress(
+  raw: ApiOrderDetailRaw
+): { zone: string | null; street: string | null; building: string | null; lat: number | null; lng: number | null; label: string | null } {
+  let zone = raw.zone ?? raw.address_zone ?? null
+  let street = raw.street ?? raw.address_street ?? null
+  let building = raw.buildingNumber ?? raw.building_number ?? raw.address_building ?? null
+  let lat: number | null = raw.latitude ?? raw.lat ?? null
+  let lng: number | null = raw.longitude ?? raw.lng ?? null
+  let label: string | null = null
+  const parsed = tryParseJson<Record<string, unknown> | null>(raw.address ?? null, null)
+  if (parsed && typeof parsed === "object") {
+    zone = (parsed.zone as string | undefined) ?? zone
+    street = (parsed.street as string | undefined) ?? street
+    building =
+      (parsed.buildingNumber as string | undefined) ??
+      (parsed.building_number as string | undefined) ??
+      (parsed.building as string | undefined) ??
+      building
+    const loc = parsed.location
+    if (loc && typeof loc === "object") {
+      const l = loc as Record<string, unknown>
+      lat = (l.latitude as number | undefined) ?? (l.lat as number | undefined) ?? lat
+      lng = (l.longitude as number | undefined) ?? (l.lng as number | undefined) ?? lng
+      label = (l.label as string | undefined) ?? label
+    }
+  }
+  return { zone, street, building, lat, lng, label }
+}
+
+function parseLines(
+  raw: ApiOrderDetailRaw
+): Array<{
+  lineId: string
+  productId: string
+  productName: string
+  unitPrice: number
+  quantity: number
+  addons: Array<{ id?: string; productId: string; productName: string; price: number; quantity: number }>
+  lineTotal: number
+  image?: string | null
+}> {
+  const candidates: unknown =
+    raw.lines ?? raw.items ?? raw.order_items ?? "[]"
+  const arr: unknown[] = tryParseJson<unknown[]>(candidates, [])
+  if (!Array.isArray(arr)) return []
+  return arr
+    .map((entry, idx) => {
+      if (!entry || typeof entry !== "object") return null
+      const it = entry as ApiOrderItemRaw
+      const productId = String(it.productId ?? it.product_id ?? `item-${idx}`)
+      const productName =
+        String(it.productName ?? it.product_name ?? `Item ${idx + 1}`)
+      const unitPrice = toNumber(it.unitPrice ?? it.unit_price ?? it.price, 0)
+      const quantity = toNumber(it.quantity ?? it.qty, 1)
+      const addonsRaw: unknown[] = tryParseJson<unknown[]>(
+        it.addons ?? [],
+        []
+      )
+      const addons = Array.isArray(addonsRaw)
+        ? addonsRaw.map((aRaw, aidx) => {
+            const a = aRaw as ApiOrderAddonRaw
+            return {
+              id: String(a.id ?? `addon-${idx}-${aidx}`),
+              productId: String(a.productId ?? a.product_id ?? `addon-product-${aidx}`),
+              productName: String(a.productName ?? a.product_name ?? `Add-on ${aidx + 1}`),
+              price: toNumber(a.price ?? a.unit_price, 0),
+              quantity: toNumber(a.quantity ?? 1, 1),
+            }
+          })
+        : []
+      const lineTotal = toNumber(
+        it.lineTotal ?? it.line_total ?? it.subtotal ?? unitPrice * quantity,
+        unitPrice * quantity
+      )
+      return {
+        lineId: String(it.id ?? `l-api-${idx}`),
+        productId,
+        productName,
+        unitPrice,
+        quantity,
+        addons,
+        lineTotal,
+        image: (it.image ?? it.product_image ?? null) as string | null,
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+}
+
+function parseTotals(raw: ApiOrderDetailRaw): {
+  subtotal: number
+  discountPercentage: number
+  discountAmount: number
+  deliveryFee: number
+  tax: number
+  grandTotal: number
+} {
+  const parsed = tryParseJson<Record<string, unknown> | null>(raw.totals ?? null, null)
+  const pick = (keys: (keyof ApiOrderDetailRaw)[]): number => {
+    for (const k of keys) {
+      const v = (raw as any)[k]
+      if (v != null && v !== "") return toNumber(v, 0)
+    }
+    if (parsed) {
+      for (const k of keys) {
+        const key = k as string
+        const snake = key.replace(/_([a-z])/g, (_m, g) => g.toUpperCase())
+        const pv = (parsed as any)[key] ?? (parsed as any)[snake]
+        if (pv != null && pv !== "") return toNumber(pv, 0)
+      }
+    }
+    return 0
+  }
+  const subtotal = pick(["subtotal", "subtotal_amount"])
+  const discountPercentage = toNumber(
+    raw.discountPercentage ?? raw.discount_percentage ?? (parsed?.discountPercentage as number | undefined) ?? (parsed?.discount_percentage as number | undefined),
+    0
+  )
+  const discountAmount = pick(["discountAmount", "discount_amount"])
+  const deliveryFee = pick(["deliveryFee", "delivery_fee"])
+  const tax = pick(["tax", "tax_amount"])
+  const grandTotal = pick(["grandTotal", "grand_total"]) || Math.max(
+    0,
+    subtotal - discountAmount + deliveryFee + tax
+  )
+  return { subtotal, discountPercentage, discountAmount, deliveryFee, tax, grandTotal }
+}
+
+function parseTimelineEvents(
+  raw: ApiOrderDetailRaw,
+  orderId: string
+): OrderActivityEvent[] {
+  const source: unknown = raw.timeline ?? raw.activity ?? raw.events ?? "[]"
+  const arr: unknown[] = tryParseJson<unknown[]>(source, [])
+  if (!Array.isArray(arr)) return []
+  const out: OrderActivityEvent[] = []
+  for (const e of arr) {
+    if (!e || typeof e !== "object") continue
+    const evt = e as ApiTimelineEventRaw
+    const type = (evt.type ?? evt.event_type ?? "order_updated") as OrderActivityEvent["type"]
+    const title =
+      evt.title ??
+      (typeof type === "string"
+        ? type.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase())
+        : "Update")
+    const description = evt.description ?? evt.message ?? ""
+    const actor = evt.actor ?? evt.actor_name ?? null
+    out.push({
+      id: String(evt.id ?? `evt-api-${Math.random().toString(36).slice(2, 8)}`),
+      orderId,
+      type,
+      title,
+      description,
+      actor: actor
+        ? {
+            name: String(actor),
+            type: "staff" as const,
+          }
+        : null,
+      metadata: evt.metadata ?? undefined,
+      createdAt: toDate(evt.createdAt ?? evt.created_at ?? new Date()),
+    })
+  }
+  return out
+}
+
+function parseDelivery(raw: ApiOrderDetailRaw, orderId: string): Delivery {
+  const parsed = tryParseJson<Record<string, unknown> | null>(raw.delivery ?? null, null)
+  const status =
+    (parsed?.status as Delivery["status"] | undefined) ??
+    (raw.status === "shipping" || raw.status === "Out for Delivery" ? "in_transit"
+      : raw.status === "delivered" ? "delivered"
+      : raw.status === "cancelled" ? "cancelled"
+      : "unassigned")
+  const addr = parseAddress(raw)
+  return {
+    id: (parsed?.id as string | undefined) ?? `del-${orderId}`,
+    orderId,
+    status,
+    driverId: ((parsed?.driverId ?? parsed?.driver_id) as string | null | undefined) ?? null,
+    assignedAt: toDate((parsed?.assignedAt ?? parsed?.assigned_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    pickedUpAt: toDate((parsed?.pickedUpAt ?? parsed?.picked_up_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    startedAt: toDate((parsed?.startedAt ?? parsed?.started_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    arrivedAt: toDate((parsed?.arrivedAt ?? parsed?.arrived_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    deliveredAt: toDate((parsed?.deliveredAt ?? parsed?.delivered_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    zone: addr.zone ?? "Zone",
+    street: addr.street ?? "",
+    buildingNumber: addr.building ?? "",
+    latitude: addr.lat,
+    longitude: addr.lng,
+    notes: Array.isArray((parsed as any)?.notes) ? (parsed as any).notes : [],
+    proofPhotos: Array.isArray((parsed as any)?.proofPhotos)
+      ? (parsed as any).proofPhotos.map((p: Record<string, unknown>, i: number) => ({
+          id: String(p.id ?? `proof-${orderId}-${i}`),
+          type: (p.type as "image" | "document") ?? "image",
+          url: String(p.url ?? ""),
+          name: String(p.name ?? `proof-${i}.jpg`),
+          createdAt: toDate(p.createdAt ?? p.created_at),
+          actorId: String(p.actorId ?? p.actor_id ?? ""),
+          actorName: String(p.actorName ?? p.actor_name ?? "Staff"),
+        }))
+      : [],
+    failedReason: ((parsed as any)?.failedReason ?? (parsed as any)?.failed_reason ?? null) as Delivery["failedReason"],
+    failedNote: ((parsed as any)?.failedNote ?? (parsed as any)?.failed_note ?? null) as string | null,
+    failedAt: toDate((parsed as any)?.failedAt ?? (parsed as any)?.failed_at ?? null as unknown as Date) || null,
+    failedBy: ((parsed as any)?.failedBy ?? (parsed as any)?.failed_by ?? null) as string | null,
+    reschedule: (parsed as any)?.reschedule
+      ? {
+          scheduledDate: String((parsed as any).reschedule.scheduledDate ?? (parsed as any).reschedule.scheduled_date ?? ""),
+          scheduledWindow: ((parsed as any).reschedule.scheduledWindow ?? (parsed as any).reschedule.scheduled_window) as any,
+          note: String((parsed as any).reschedule.note ?? ""),
+          at: toDate((parsed as any).reschedule.at),
+          by: String((parsed as any).reschedule.by ?? "system"),
+        }
+      : null,
+    readyAt: toDate((parsed as any)?.readyAt ?? (parsed as any)?.ready_at ?? raw.created_at ?? null as unknown as Date) || null,
+    createdAt: toDate((parsed as any)?.createdAt ?? (parsed as any)?.created_at ?? raw.created_at ?? new Date()),
+    updatedAt: toDate((parsed as any)?.updatedAt ?? (parsed as any)?.updated_at ?? raw.updated_at ?? new Date()),
+  }
+}
+
+export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOrder {
+  return {
+    id: String(api.id),
+    orderNumber: api.orderNumber || `NB-${api.id}`,
+    customerName: api.customerName || "Customer",
+    customerPhone: api.customerPhone ?? "",
+    total: toNumber(api.totalAmount ?? api.grandTotal, 0),
+    itemsCount: toNumber(api.itemsCount, 0),
+    status: statusFromBackend(api.status),
+    createdAt: toDate(api.created_at),
+  }
+}
+
+export function mapApiOrderDetailToWorkspaceOrderDetail(
+  api: ApiOrderDetailRaw,
+  summaryBase?: DemoOrder | null
+): { detail: DemoOrderDetail; activity: OrderActivityEvent[] } {
+  const id = String(api.id)
+  const orderNumber =
+    api.orderNumber ?? api.order_number ?? (summaryBase?.orderNumber || `NB-${api.id}`)
+  const status = statusFromBackend(api.status ?? summaryBase?.status ?? "New")
+  const customer = parseCustomerString(api)
+  const totals = parseTotals(api)
+  const addr = parseAddress(api)
+  const lines = parseLines(api).map((l) => ({
+    lineId: l.lineId,
+    productId: l.productId,
+    productName: l.productName,
+    unitPrice: l.unitPrice,
+    quantity: l.quantity,
+    addons: l.addons.map((a) => ({
+      productId: a.productId,
+      productName: a.productName,
+      price: a.price,
+      imagePrompt: "",
+    })),
+    lineTotal: l.lineTotal,
+  }))
+  const createdAt = toDate(api.createdAt ?? api.created_at ?? summaryBase?.createdAt ?? new Date())
+  const updatedAt = toDate(api.updatedAt ?? api.updated_at ?? createdAt)
+  const summaryOrder: DemoOrder = summaryBase ?? {
+    id,
+    orderNumber,
+    customerName: customer.name,
+    customerPhone: customer.phone,
+    total: totals.grandTotal,
+    itemsCount: lines.reduce((s, l) => s + l.quantity, 0),
+    status,
+    createdAt,
+  }
+  const timeline = parseTimelineEvents(api, id)
+  const delivery = parseDelivery(api, id)
+  const detail: DemoOrderDetail = {
+    ...summaryOrder,
+    id,
+    orderNumber,
+    customerName: customer.name,
+    customerPhone: customer.phone,
+    mobileNumber: customer.phone,
+    address: {
+      zone: addr.zone,
+      street: addr.street,
+      buildingNumber: addr.building,
+      location:
+        addr.lat != null && addr.lng != null
+          ? {
+              latitude: addr.lat,
+              longitude: addr.lng,
+              locationLabel: addr.label ?? null,
+            }
+          : null,
+    },
+    lines,
+    subtotal: totals.subtotal,
+    discountPercentage: totals.discountPercentage,
+    discountAmount: totals.discountAmount,
+    orderNotes: [],
+    delivery,
+    status,
+    total: totals.grandTotal,
+    itemsCount: lines.reduce((s, l) => s + l.quantity, 0),
+    createdAt,
+    updatedAt,
+  }
+  return { detail, activity: timeline }
+}
+
+export async function fetchOrdersList(
+  params: {
+    search?: string
+    page?: number
+    page_size?: number
+    status?: string
+  } = {},
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void
+): Promise<DemoOrder[]> {
+  if (!USE_BACKEND_API) {
+    return fallbackOrders.slice()
+  }
+  try {
+    const query: Record<string, string | number> = {}
+    if (params.search) query.search = params.search
+    if (params.page) query.page = params.page
+    if (params.page_size) query.page_size = params.page_size
+    if (params.status) query.status = params.status
+    const resp = await apiFetch<unknown>("/orders/", {
+      method: "GET",
+      query,
+    })
+    let results: ApiOrderSummary[] = []
+    if (isPaginated<ApiOrderSummary>(resp)) {
+      results = resp.results
+    } else if (Array.isArray(resp)) {
+      results = resp as ApiOrderSummary[]
+    } else if (resp && typeof resp === "object" && Array.isArray((resp as any).data)) {
+      results = (resp as any).data
+    }
+    return results.map(mapApiOrderSummaryToWorkspaceOrder)
+  } catch (err) {
+    return fallbackWarn("GET /api/orders/", fallbackOrders.slice(), err, notify)
+  }
+}
+
+export async function fetchOrderDetail(
+  orderId: string,
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void
+): Promise<{ detail: DemoOrderDetail; activity: OrderActivityEvent[] } | null> {
+  if (!USE_BACKEND_API) return null
+  try {
+    const numericId = /^\d+$/.test(orderId) ? orderId : orderId.replace(/^\D+/, "") || "0"
+    const api = await apiFetch<ApiOrderDetailRaw>(`/orders/${encodeURIComponent(numericId)}/`, {
+      method: "GET",
+    })
+    if (!api || typeof api !== "object") return null
+    return mapApiOrderDetailToWorkspaceOrderDetail(api)
+  } catch (err) {
+    const status = (err as any)?.status
+    if (status === 404) return null
+    return fallbackWarn(`GET /api/orders/${orderId}/`, null, err, notify)
+  }
+}
+
+export function buildEmptyMapped(order: DemoOrder): { detail: DemoOrderDetail; activity: OrderActivityEvent[] } {
+  const detail = buildDemoOrderDetail(order)
+  const activity = buildDemoOrderActivity(detail)
+  return { detail, activity }
+}

@@ -1,0 +1,364 @@
+import * as React from "react"
+import { Plus } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Dialog,
+  DialogContent,
+} from "@/components/ui/dialog"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
+import {
+  DATE_RANGES,
+  demoOrders as defaultDemoOrders,
+  ORDER_STATUSES,
+} from "@/data/demo-orders"
+import type { DateRange, DemoOrder, OrderStatus } from "@/data/demo-orders"
+import { OrderListItem } from "@/components/orders/order-list-item"
+import { CreateOrderWizard } from "@/components/orders/create-order/create-order-wizard"
+import { OrderSuccessDialog } from "@/components/orders/create-order/order-success-dialog"
+import type { CreatedOrder } from "@/services/demo-orders-create"
+import {
+  generateInvoicePdf,
+  printInvoicePdf,
+  downloadInvoicePdf,
+  type InvoicePdfResult,
+} from "@/services/invoice-pdf"
+import {
+  shareInvoice,
+  buildShareMessage,
+  openWhatsAppWithMessage,
+} from "@/services/share-invoice"
+import { OrdersWorkspaceContext } from "@/contexts/orders-workspace"
+import { fetchOrdersList } from "@/services/api/orders"
+import { USE_BACKEND_API } from "@/services/api/client"
+
+function isSameDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  )
+}
+
+function matchesDateRange(order: DemoOrder, range: DateRange, today: Date): boolean {
+  switch (range) {
+    case "all":
+      return true
+    case "today":
+      return isSameDay(order.createdAt, today)
+    case "yesterday": {
+      const yesterday = new Date(today)
+      yesterday.setDate(yesterday.getDate() - 1)
+      return isSameDay(order.createdAt, yesterday)
+    }
+    case "7d": {
+      const sevenAgo = new Date(today)
+      sevenAgo.setDate(sevenAgo.getDate() - 7)
+      return order.createdAt >= sevenAgo
+    }
+  }
+}
+
+function matchesSearch(order: DemoOrder, q: string): boolean {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  return (
+    order.orderNumber.toLowerCase().includes(needle) ||
+    order.customerName.toLowerCase().includes(needle) ||
+    order.customerPhone.includes(needle.replace(/\s+/g, ""))
+  )
+}
+
+export function RecentOrders({
+  selectedId: selectedIdIn,
+  onSelectOrder,
+}: {
+  selectedId?: string | null
+  onSelectOrder?: (order: DemoOrder) => void
+}) {
+  const workspace = React.useContext(OrdersWorkspaceContext)
+  const today = React.useMemo(() => new Date(), [])
+  const [query, setQuery] = React.useState("")
+  const [dateRange, setDateRange] = React.useState<DateRange>("all")
+  const [status, setStatus] = React.useState<"all" | OrderStatus>("all")
+  const [selectedIdInner, setSelectedId] = React.useState<string | null>(null)
+  const selectedId = selectedIdIn ?? workspace?.selectedOrderId ?? selectedIdInner
+  const [openCreate, setOpenCreate] = React.useState(false)
+  const [successOpen, setSuccessOpen] = React.useState(false)
+  const [createdOrder, setCreatedOrder] = React.useState<CreatedOrder | null>(null)
+  const invoiceFileRef = React.useRef<InvoicePdfResult | null>(null)
+  const [_uiBusy, setUiBusy] = React.useState(false)
+  void _uiBusy
+
+  const [orders, setOrders] = React.useState<DemoOrder[]>(defaultDemoOrders)
+  const [ordersLoading, setOrdersLoading] = React.useState<boolean>(USE_BACKEND_API)
+  const [ordersError, setOrdersError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!USE_BACKEND_API) {
+      setOrders(defaultDemoOrders)
+      setOrdersLoading(false)
+      return
+    }
+    let cancelled = false
+    setOrdersLoading(true)
+    ;(async () => {
+      try {
+        const list = await fetchOrdersList({ page: 1, page_size: 50 })
+        if (cancelled) return
+        setOrders(Array.isArray(list) && list.length > 0 ? list : defaultDemoOrders)
+        setOrdersError(null)
+      } catch (err) {
+        if (cancelled) return
+        const msg = err instanceof Error ? err.message : String(err)
+        setOrdersError(msg)
+        setOrders(defaultDemoOrders)
+      } finally {
+        if (!cancelled) setOrdersLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const getOrGenerateInvoice = React.useCallback(
+    async (order: CreatedOrder): Promise<InvoicePdfResult> => {
+      const cached = invoiceFileRef.current
+      if (cached && cached.file.name.includes(order.orderNumber)) {
+        return cached
+      }
+      const result = await generateInvoicePdf(order)
+      invoiceFileRef.current = result
+      return result
+    },
+    []
+  )
+
+  const handlePrintInvoice = React.useCallback(async () => {
+    if (!createdOrder) return
+    try {
+      setUiBusy(true)
+      const invoice = await getOrGenerateInvoice(createdOrder)
+      printInvoicePdf(invoice.file)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error("[print-invoice] failed", msg)
+    } finally {
+      setUiBusy(false)
+    }
+  }, [createdOrder, getOrGenerateInvoice])
+
+  const handleShareInvoice = React.useCallback(async () => {
+    if (!createdOrder) return
+    try {
+      setUiBusy(true)
+      const invoice = await getOrGenerateInvoice(createdOrder)
+      await shareInvoice({ order: createdOrder, pdfFile: invoice.file })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error("[share-invoice] failed", msg)
+    } finally {
+      setUiBusy(false)
+    }
+  }, [createdOrder, getOrGenerateInvoice])
+
+  const handleWhatsApp = React.useCallback(() => {
+    if (!createdOrder) return
+    try {
+      openWhatsAppWithMessage(buildShareMessage(createdOrder))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error("[whatsapp] failed", msg)
+    }
+  }, [createdOrder])
+
+  const handleDownloadPdf = React.useCallback(async () => {
+    if (!createdOrder) return
+    try {
+      setUiBusy(true)
+      const invoice = await getOrGenerateInvoice(createdOrder)
+      downloadInvoicePdf(invoice.file)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error("[download-pdf] failed", msg)
+    } finally {
+      setUiBusy(false)
+    }
+  }, [createdOrder, getOrGenerateInvoice])
+
+  const handleCloseSuccess = React.useCallback(() => {
+    setSuccessOpen(false)
+    setCreatedOrder(null)
+    invoiceFileRef.current = null
+    setOpenCreate(false)
+  }, [])
+
+  const filtered = React.useMemo(() => {
+    return orders
+      .filter((o) => matchesSearch(o, query))
+      .filter((o) => matchesDateRange(o, dateRange, today))
+      .filter((o) => (status === "all" ? true : o.status === status))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  }, [orders, query, dateRange, status, today])
+
+  const handleSelect = (order: DemoOrder) => {
+    setSelectedId(order.id)
+    onSelectOrder?.(order)
+    workspace?.selectOrder(order)
+  }
+
+  const statusOptions = React.useMemo(
+    () => [
+      { value: "all" as const, label: "All Status" },
+      ...ORDER_STATUSES.map((s) => ({ value: s, label: s })),
+    ],
+    []
+  )
+
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div className="flex flex-col gap-3.5 border-b p-4">
+        <div className="flex w-full items-center justify-between">
+          <div className="text-base font-medium text-foreground">Recent Orders</div>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-8 w-8"
+            onClick={() => setOpenCreate(true)}
+            aria-label="Create new order"
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+        </div>
+        <Input
+          placeholder="Search orders..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search orders"
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
+            <SelectTrigger className="h-9 px-3 text-xs">
+              <SelectValue placeholder="All Orders" />
+            </SelectTrigger>
+            <SelectContent
+              position="popper"
+              className="z-[100] bg-white text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100"
+            >
+              {DATE_RANGES.map((r) => (
+                <SelectItem key={r.value} value={r.value} className="text-xs">
+                  {r.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={status}
+            onValueChange={(v) => setStatus(v as "all" | OrderStatus)}
+          >
+            <SelectTrigger className="h-9 px-3 text-xs">
+              <SelectValue placeholder="All Status" />
+            </SelectTrigger>
+            <SelectContent
+              position="popper"
+              className="z-[100] bg-white text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100"
+            >
+              {statusOptions.map((s) => (
+                <SelectItem key={s.value} value={s.value} className="text-xs">
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <ScrollArea className="flex-1 min-h-0">
+        {ordersError && (
+          <div className="border-b bg-amber-500/10 px-4 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+            API unreachable — using demo fallback.
+          </div>
+        )}
+        {ordersLoading ? (
+          <div className="flex flex-col gap-3 px-4 py-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex flex-col gap-2">
+                <Skeleton className="h-4 w-3/4" />
+                <Skeleton className="h-3 w-1/2" />
+                <Skeleton className="h-3 w-1/3" />
+              </div>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
+            <span>No orders match the current filters.</span>
+            <span>Try adjusting the search or filters.</span>
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            {filtered.map((order) => (
+              <OrderListItem
+                key={order.id}
+                order={order}
+                selected={selectedId === order.id}
+                onSelect={handleSelect}
+              />
+            ))}
+          </div>
+        )}
+      </ScrollArea>
+
+      <Dialog open={openCreate} onOpenChange={setOpenCreate}>
+        <DialogContent
+          showCloseButton={false}
+          className={cn(
+            "fixed inset-0 z-[60] m-0 !flex h-screen w-screen !max-w-none max-h-none flex-col !translate-x-0 !translate-y-0 !rounded-none !border-0 !bg-background !text-foreground !p-0 shadow-none",
+            "sm:!left-0 sm:!top-0 sm:!right-0 sm:!bottom-0 sm:!m-0 sm:!max-w-none sm:!max-h-none sm:!translate-x-0 sm:!translate-y-0 sm:!rounded-none sm:!p-0 sm:!border-0 sm:!h-screen sm:!w-screen sm:!bg-background sm:!text-foreground",
+            "!bg-background !text-foreground"
+          )}
+          onInteractOutside={(e) => {
+            e.preventDefault()
+          }}
+          style={{ backgroundColor: "var(--background)", color: "var(--foreground)" }}
+        >
+          <CreateOrderWizard
+            onClose={() => setOpenCreate(false)}
+            onOrderCreated={(o) => {
+              setCreatedOrder(o)
+              setSuccessOpen(true)
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <OrderSuccessDialog
+        open={successOpen}
+        order={createdOrder}
+        onPrint={() => {
+          void handlePrintInvoice()
+        }}
+        onShare={() => {
+          void handleShareInvoice()
+        }}
+        onWhatsApp={handleWhatsApp}
+        onDownloadPdf={() => {
+          void handleDownloadPdf()
+        }}
+        onClose={handleCloseSuccess}
+      />
+    </div>
+  )
+}
+
+export { RecentOrders as RecentOrdersSidebar }
