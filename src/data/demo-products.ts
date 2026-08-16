@@ -26,6 +26,26 @@ export const PRODUCT_CATEGORIES: Array<{
 const img = (prompt: string): string =>
   `https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=${encodeURIComponent(prompt)}&image_size=square_hd`
 
+function resolveImageUrl(raw: string): string {
+  const trimmed = (raw || "").trim()
+  if (!trimmed) return ""
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (/^data:image\//i.test(trimmed)) return trimmed
+  if (/^blob:\/\//i.test(trimmed)) return trimmed
+  const env = (typeof import.meta !== "undefined" && (import.meta as any)?.env) || null
+  const base = env
+    ? String((import.meta as any).env?.VITE_API_BASE_URL || env.VITE_API_BASE_URL || "").replace(/\/$/, "")
+    : ""
+  if (!base) return ""
+  return trimmed.startsWith("/") ? `${base}${trimmed}` : `${base}/${trimmed}`
+}
+
+export const imageForProduct = (p: { imagePrompt: string }): string => {
+  const src = p?.imagePrompt ?? ""
+  const resolved = resolveImageUrl(src)
+  if (resolved) return resolved
+  return img(src || "clean minimal plant product e-commerce catalog square placeholder")
+}
 export const DEMO_PRODUCTS: DemoProduct[] = [
   // Plants Only
   {

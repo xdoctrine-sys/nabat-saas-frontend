@@ -7,6 +7,7 @@ import {
   USE_BACKEND_API,
   fallbackWarn,
   isPaginated,
+  API_BASE_URL,
 } from "./client"
 import type { ApiProductAddon, ApiStaffProduct } from "./types"
 
@@ -31,18 +32,77 @@ function pickProductName(p: ApiStaffProduct): string {
   return p.name_en ?? p.name ?? p.name_ar ?? `Product ${p.id}`
 }
 
+function pickImageUrl(p: ApiStaffProduct | ApiProductAddon | Record<string, unknown>): string {
+  const any = p as any
+  const candidates: unknown[] = [
+    any.image_webp,
+    any.webp,
+    any.image,
+    any.thumbnail,
+    any.cover_image,
+    any.main_image,
+    any.cover,
+    any.photo,
+    any.img,
+    any.image_url,
+    any.imageUrl,
+    any.photo_url,
+  ]
+  for (const c of candidates) {
+    if (!c) continue
+    const s = String(c).trim()
+    if (!s) continue
+    return s
+  }
+  return ""
+}
+
+function pickProductPrice(p: ApiStaffProduct): number {
+  const any = p as any
+  const tryList: unknown[] = [any.sale_price, any.price, any.final_price, any.unit_price]
+  for (const v of tryList) {
+    if (v == null || v === "") continue
+    const n = Number(v)
+    if (Number.isFinite(n) && n >= 0) return n
+  }
+  return 0
+}
+
 function extractRawCategoryValue(p: ApiStaffProduct): { key: string; label: string } | null {
-  const raw: unknown =
-    (p as any).category_name ??
-    (p as any).categoryName ??
-    (typeof (p as any).category === "object"
-      ? (p as any).category?.name ?? (p as any).category?.label ?? null
-      : null) ??
-    (typeof p.category === "string" && p.category ? p.category : null)
-  if (raw == null) return null
-  const s = String(raw).trim()
-  if (!s) return null
-  return { key: s, label: s }
+  const any = p as any
+  const candidates: unknown[] = [
+    any.category_name,
+    any.categoryName,
+    any.category_en,
+    any.category_ar,
+    any.type,
+  ]
+  if (typeof any.category === "object" && any.category !== null) {
+    candidates.push(
+      any.category.name,
+      any.category.label,
+      any.category.title,
+      any.category.name_en,
+      any.category.name_ar,
+      any.category.slug,
+      any.category.id && String(any.category.id)
+    )
+  } else if (typeof any.category === "string" && any.category.trim()) {
+    candidates.push(any.category)
+  } else if (
+    any.category != null &&
+    typeof any.category !== "object" &&
+    String(any.category).trim()
+  ) {
+    candidates.push(String(any.category))
+  }
+  for (const raw of candidates) {
+    if (raw == null) continue
+    const s = String(raw).trim()
+    if (!s) continue
+    return { key: s, label: s }
+  }
+  return null
 }
 
 function normalizeCategory(cat: string | null | undefined): ProductCategory {
@@ -71,12 +131,14 @@ function buildRawCategoryBuckets(products: ApiStaffProduct[]): BackendProductsRe
 
 export function mapApiProductToProductOption(api: ApiStaffProduct): DemoProduct {
   const name = pickProductName(api)
-  const price = Number(api.price) || 0
-  const imageSource = api.image_webp || api.image || ""
+  const price = pickProductPrice(api)
+  const imageSource = pickImageUrl(api)
   const rawCatInfo = extractRawCategoryValue(api)
   const rawCategoryKey =
     rawCatInfo?.key ??
-    (typeof api.category === "string" && api.category ? api.category : null)
+    (typeof (api as any).category === "string" && (api as any).category
+      ? String((api as any).category)
+      : null)
   const category = normalizeCategory(rawCategoryKey)
   return {
     id: `p-api-${api.id}`,
@@ -94,10 +156,16 @@ export function mapApiAddonToCartLineAddon(api: ApiProductAddon): CartLineAddon 
     name: api.name,
     category: "pot",
     price: Number(api.price) || 0,
-    imagePrompt: api.image || "",
+    imagePrompt: pickImageUrl(api),
   }
   return addonFromProduct(productLike)
 }
+
+const PRODUCT_CATEGORIES_FROM_DEMO: BackendProductsResult["rawCategories"] = [
+  { key: "plant", label: "Plants Only", count: DEMO_PRODUCTS.filter(p => p.category === "plant").length },
+  { key: "pot", label: "Pots", count: DEMO_PRODUCTS.filter(p => p.category === "pot").length },
+  { key: "plant_with_pot", label: "Plants with Pots", count: DEMO_PRODUCTS.filter(p => p.category === "plant_with_pot").length },
+]
 
 export async function fetchProducts(
   params: { search?: string; page?: number; page_size?: number } = {},
@@ -157,12 +225,6 @@ export async function fetchProducts(
   }
 }
 
-const PRODUCT_CATEGORIES_FROM_DEMO: BackendProductsResult["rawCategories"] = [
-  { key: "plant", label: "Plants Only", count: DEMO_PRODUCTS.filter(p => p.category === "plant").length },
-  { key: "pot", label: "Pots", count: DEMO_PRODUCTS.filter(p => p.category === "pot").length },
-  { key: "plant_with_pot", label: "Plants with Pots", count: DEMO_PRODUCTS.filter(p => p.category === "plant_with_pot").length },
-]
-
 export async function fetchProductAddons(
   productId: string | number,
   params: { page?: number; page_size?: number } = {},
@@ -199,3 +261,7 @@ export async function fetchProductAddons(
     return []
   }
 }
+
+void API_BASE_URL
+void fallbackWarn
+
