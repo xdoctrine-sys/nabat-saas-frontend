@@ -139,30 +139,43 @@ export function RecentOrders({
       return
     }
     setOrdersLoading(true)
+    setOrdersError(null)
     try {
-      const list = await fetchOrdersList({ page: 1, page_size: 50 }, opts?.signal)
-      setOrders(Array.isArray(list) && list.length > 0 ? list : defaultDemoOrders)
-      setOrdersError(null)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      const aborted = (err as any)?.name === "AbortError" || opts?.signal?.aborted
-      if (!aborted) {
-        setOrdersError(msg)
-        setOrders(defaultDemoOrders)
-        if (opts?.notifyErr) {
+      const list = await fetchOrdersList({ page: 1, page_size: 50 }, (title, message, variant) => {
+        if (variant === "destructive" && opts?.notifyErr !== false) {
           try {
             toast.toast({
               variant: "destructive",
-              title: "Unable to load orders",
-              description: msg,
+              title,
+              description: message,
             })
           } catch {
             void 0
           }
         }
+      })
+      if (opts?.signal?.aborted) return
+      setOrders(Array.isArray(list) ? list : [])
+      setOrdersError(null)
+    } catch (err) {
+      const aborted = (err as any)?.name === "AbortError" || opts?.signal?.aborted
+      if (aborted) return
+      const msg = err instanceof Error ? err.message : String(err)
+      setOrdersError(msg)
+      setOrders([])
+      if (opts?.notifyErr) {
+        try {
+          toast.toast({
+            variant: "destructive",
+            title: "Unable to load orders",
+            description: msg,
+          })
+        } catch {
+          void 0
+        }
       }
     } finally {
-      setOrdersLoading(false)
+      if (!opts?.signal?.aborted) setOrdersLoading(false)
     }
   }, [toast])
 

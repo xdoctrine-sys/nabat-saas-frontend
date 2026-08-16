@@ -5,14 +5,16 @@ import type { CartLine, OrderDraft } from "@/lib/order-wizard"
 import { cartItemsCount } from "@/lib/order-wizard"
 import { SharedProductGrid } from "../shared/shared-product-grid"
 import type { ProductGridColumns } from "../shared/product-grid-column-control"
+import type { ProductFilterOption } from "../shared/product-filters"
 import { CartPanel } from "./cart-panel"
 import {
   Sheet,
   SheetContent,
 } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import { AlertTriangle, Loader2, RefreshCw, ShoppingCart } from "lucide-react"
-import { fetchProducts } from "@/services/api/products"
+import { fetchProducts, type BackendProductsResult } from "@/services/api/products"
 import { USE_BACKEND_API } from "@/services/api/client"
 import type { CreatedOrder } from "@/services/demo-orders-create"
 import type { CreateOrderBackendResult } from "@/services/api/orders"
@@ -41,6 +43,44 @@ function hasStoredToken(): boolean {
   }
 }
 
+function buildCategoryFilterOptions(
+  result: BackendProductsResult | null
+): ProductFilterOption[] {
+  const allOption: ProductFilterOption = { value: "all", label: "All" }
+  if (!result) return [allOption]
+  if (result.kind === "demo") {
+    return [
+      allOption,
+      ...PRODUCT_CATEGORIES.map((c) => ({
+        value: c.value as "all" | ProductCategory,
+        label: c.label,
+        description: c.description,
+      })),
+    ]
+  }
+  const raw = result.rawCategories ?? []
+  if (raw.length === 0) return [allOption]
+  return [
+    allOption,
+    ...raw.map((rc) => ({
+      value: rc.key as "all" | ProductCategory,
+      label: rc.label,
+      description: `${rc.count} item${rc.count === 1 ? "" : "s"}`,
+    })),
+  ]
+}
+
+function normalizeProductCategoryForBackendBuckets(
+  p: DemoProduct,
+  rawKeys: string[]
+): ProductCategory {
+  if (!rawKeys.length) return p.category
+  if (rawKeys.includes(p.category)) return p.category
+  const match = rawKeys.find((k) => k.toLowerCase() === p.category.toLowerCase())
+  if (match) return match as ProductCategory
+  return p.category
+}
+
 export function PosView({
   draft,
   onUpdateDraft,
@@ -57,16 +97,38 @@ export function PosView({
   const [productsLoading, setProductsLoading] = React.useState<boolean>(USE_BACKEND_API)
   const [productsError, setProductsError] = React.useState<string | null>(null)
   const [productsLoadNonce, setProductsLoadNonce] = React.useState(0)
+  const [backendResult, setBackendResult] = React.useState<BackendProductsResult | null>(null)
 
   React.useEffect(() => {
     if (!USE_BACKEND_API) {
-      setProductsList(DEMO_PRODUCTS.slice())
+      const demoResult: BackendProductsResult = {
+        kind: "demo",
+        products: DEMO_PRODUCTS.slice(),
+        error: null,
+        rawCategories: [
+          { key: "plant", label: "Plants Only", count: DEMO_PRODUCTS.filter((p) => p.category === "plant").length },
+          { key: "pot", label: "Pots", count: DEMO_PRODUCTS.filter((p) => p.category === "pot").length },
+          {
+            key: "plant_with_pot",
+            label: "Plants with Pots",
+            count: DEMO_PRODUCTS.filter((p) => p.category === "plant_with_pot").length,
+          },
+        ],
+      }
+      setBackendResult(demoResult)
+      setProductsList(demoResult.products)
       setProductsLoading(false)
       setProductsError(null)
       return
     }
     if (!hasStoredToken()) {
-      setProductsList(DEMO_PRODUCTS.slice())
+      setBackendResult({
+        kind: "backend",
+        products: [],
+        error: { message: "Login required to load products from the backend." },
+        rawCategories: [],
+      })
+      setProductsList([])
       setProductsError("Login required to load products from the backend.")
       setProductsLoading(false)
       return
@@ -76,16 +138,22 @@ export function PosView({
     setProductsError(null)
     ;(async () => {
       try {
-        const list = await fetchProducts({ page: 1, page_size: PRODUCTS_PAGE_SIZE })
+        const result = await fetchProducts({ page: 1, page_size: PRODUCTS_PAGE_SIZE })
         if (cancelled) return
-        const final = Array.isArray(list) && list.length > 0 ? list : DEMO_PRODUCTS.slice()
-        setProductsList(final)
+        setBackendResult(result)
+        setProductsList(result.products ?? [])
         setProductsError(null)
       } catch (err) {
         if (cancelled) return
         const msg = err instanceof Error ? err.message : String(err)
         setProductsError(msg)
-        setProductsList(DEMO_PRODUCTS.slice())
+        setBackendResult({
+          kind: "backend",
+          products: [],
+          error: { message: msg },
+          rawCategories: [],
+        })
+        setProductsList([])
       } finally {
         if (!cancelled) setProductsLoading(false)
       }
@@ -95,11 +163,22 @@ export function PosView({
     }
   }, [productsLoadNonce])
 
+  React.useEffect(() => {
+    setCategory("all")
+  }, [backendResult?.kind])
+
   const retryLoadProducts = React.useCallback(() => {
     setProductsLoadNonce((n) => n + 1)
   }, [])
 
   const cartCount = cartItemsCount(draft)
+
+  const filterOptions = React.useMemo(
+    () => buildCategoryFilterOptions(backendResult),
+    [backendResult]
+  )
+
+  const isDemoActive = backendResult?.kind === "demo"
 
   const addProduct = React.useCallback(
     (product: DemoProduct) => {
@@ -133,11 +212,11 @@ export function PosView({
     <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background xl:flex-row">
       <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {productsError && !productsLoading ? (
-          <div className="flex items-center gap-3 border-b px-4 py-3 bg-amber-500/10">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-            <div className="flex-1 text-xs text-amber-800 dark:text-amber-200 min-w-0 truncate">
-              Unable to load products: <span className="font-medium">{productsError}</span>
-              <span className="text-amber-700/80 dark:text-amber-200/80"> — Showing demo catalogue.</span>
+          <div className="flex items-center gap-3 border-b px-4 py-3 bg-destructive/10">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+            <div className="flex-1 text-xs text-destructive min-w-0 truncate">
+              <span className="font-semibold">Unable to load products from backend.</span>{" "}
+              <span className="opacity-80">{productsError}</span>
             </div>
             <Button
               type="button"
@@ -151,6 +230,16 @@ export function PosView({
             </Button>
           </div>
         ) : null}
+        {isDemoActive ? (
+          <div className="flex items-center gap-2 border-b px-4 py-2 bg-muted/40">
+            <Badge variant="secondary" className="h-5 text-[10px] font-medium">
+              Demo products
+            </Badge>
+            <span className="text-[11px] text-muted-foreground">
+              VITE_USE_BACKEND_API=false — catalogue hors-ligne.
+            </span>
+          </div>
+        ) : null}
         <SharedProductGrid
           query={query}
           onQueryChange={onQueryChange}
@@ -158,19 +247,18 @@ export function PosView({
           onCategoryChange={(v) => setCategory(v as ProductCategory)}
           columns={gridColumns}
           onColumnsChange={onGridColumnsChange}
-          filterOptions={[
-            { value: "all", label: "All" },
-            ...PRODUCT_CATEGORIES.map((c) => ({
-              value: c.value as ProductCategory | "all",
-              label: c.label,
-              description: c.description,
-            })),
-          ]}
+          filterOptions={filterOptions}
           products={productsList}
           loading={productsLoading}
           onAdd={addProduct}
           showSearch={false}
           showColumnControl={false}
+          emptyTitle={productsError ? "Backend products unavailable" : "No products"}
+          emptyDescription={
+            productsError
+              ? "Fix the connection and click Retry above."
+              : "No product matches your filters."
+          }
           className="flex-1 min-h-0"
         />
       </div>

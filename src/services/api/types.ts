@@ -188,26 +188,34 @@ export interface ApiCreateOrderItem {
   }>
 }
 
-export interface ApiCreateOrderAddress {
+export interface ApiCreateOrderAddressNested {
   zone?: string | null
   street?: string | null
-  building_number?: string | null
+  building?: string | null
+  raw?: string | null
+  location_url?: string | null
   latitude?: number | null
   longitude?: number | null
-  location_label?: string | null
+}
+
+export interface ApiCreateOrderCustomerNested {
+  name: string
+  phone: string
+  email?: string | null
+  notes?: string | null
 }
 
 export interface ApiCreateOrderRequest {
-  customer_name: string
-  customer_phone: string
+  customer?: ApiCreateOrderCustomerNested | null
+  customer_name?: string
+  customer_phone?: string
   customer_email?: string | null
-  address?: ApiCreateOrderAddress
+  address?: ApiCreateOrderAddressNested | null
   items: ApiCreateOrderItem[]
   payment_method?: string | null
   payment_status?: string | null
   delivery_fee?: string | number | null
-  discount_amount?: string | number | null
-  discount_percentage?: string | number | null
+  discount?: string | number | null
   notes?: string | null
   source?: string
 }
@@ -221,6 +229,8 @@ export interface ApiStaffProduct {
   sale_price: string | null
   category: string
   category_id?: string | number | null
+  category_name?: string | null
+  categoryName?: string | null
   image: string
   image_webp?: string
   stock: number

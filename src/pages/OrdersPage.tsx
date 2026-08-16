@@ -12,13 +12,32 @@ import { useParams, Link } from "react-router-dom"
 function OrdersWorkspaceContent() {
   const workspace = useOrdersWorkspace()
   const { orderId } = useParams<{ orderId?: string }>()
-  const { orders, selectedOrderId, updateOrder, pushActivity, retryLoad, clearSelection } = workspace
+  const {
+    orders,
+    selectedOrderId,
+    selectOrderById,
+    updateOrder,
+    pushActivity,
+    retryLoad,
+    clearSelection,
+  } = workspace
+
+  React.useEffect(() => {
+    if (!orderId) return
+    if (selectedOrderId === orderId) return
+    selectOrderById(orderId, false)
+  }, [orderId, selectedOrderId, selectOrderById])
+
   const effectiveSelectedId = selectedOrderId ?? orderId ?? null
   const selected = effectiveSelectedId ? orders.get(effectiveSelectedId) ?? null : null
 
   const shouldShowNotFound = React.useMemo(() => {
     if (!effectiveSelectedId) return false
-    if (!selected) return true
+    if (!selected) return false
+    if (!selected.loading && !selected.detail.customerName && !selected.detail.lines.length && selected.detail.total === 0) {
+      const hasError = !!selected.error
+      if (!hasError) return false
+    }
     if (selected.error) {
       const msg = (selected.error ?? "").toLowerCase()
       return msg.includes("not found") || msg.includes("404") || msg.includes("does not exist")

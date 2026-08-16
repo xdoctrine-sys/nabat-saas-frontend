@@ -6,6 +6,7 @@ export interface DemoProduct {
   category: ProductCategory
   price: number
   imagePrompt: string
+  backendCategory?: string | null
 }
 
 export const PRODUCT_CATEGORIES: Array<{

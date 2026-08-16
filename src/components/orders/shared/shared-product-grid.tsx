@@ -99,7 +99,17 @@ export function SharedProductGrid({
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     return products.filter((p) => {
-      if (category !== "all" && p.category !== category) return false
+      if (category !== "all") {
+        if (p.category === category) {
+          // match standard bucket -> include
+        } else if (p.backendCategory) {
+          const lowCat = String(category).toLowerCase()
+          const lowBc = String(p.backendCategory).toLowerCase()
+          if (lowBc !== lowCat) return false
+        } else {
+          return false
+        }
+      }
       if (!q) return true
       return p.name.toLowerCase().includes(q)
     })

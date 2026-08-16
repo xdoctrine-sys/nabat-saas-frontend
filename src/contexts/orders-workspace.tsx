@@ -77,6 +77,7 @@ export function OrdersWorkspaceProvider({
 
   const loadDetail = React.useCallback((id: string, force = false) => {
     if (!USE_BACKEND_API) return
+    if (!id) return
     if (loadingNowRef.current.has(id)) return
     if (!force && hydratedFromBackendRef.current.has(id)) return
     loadingNowRef.current.add(id)
@@ -93,18 +94,92 @@ export function OrdersWorkspaceProvider({
         const seedActivity = seedDetail ? buildDemoOrderActivity(seedDetail) : []
         if (seedDetail) {
           next.set(id, { detail: seedDetail, activity: seedActivity, loading: true, error: null })
+        } else {
+          // placeholder — will be overwritten by response OR error handler finally below
+          const placeholder: DemoOrderDetail = {
+            id,
+            orderNumber: `#${id}`,
+            createdAt: new Date(),
+            status: "pending",
+            paymentStatus: "unpaid",
+            paymentMethod: "cash_on_delivery",
+            source: "saas",
+            customerName: "",
+            customerPhone: "",
+            customerEmail: "",
+            address: { zone: null, street: null, buildingNumber: null, location: null },
+            subtotal: 0,
+            deliveryFee: 0,
+            discount: 0,
+            taxes: 0,
+            total: 0,
+            lines: [],
+            tags: [],
+            fulfillment: {
+              status: "unassigned",
+              assignedTo: null,
+              etaMinutes: null,
+              startedAt: null,
+              completedAt: null,
+              failedAt: null,
+              reason: null,
+            },
+            delivery: {
+              status: "pending",
+              driver: null,
+              vehicle: null,
+              pickupAt: null,
+              deliveredAt: null,
+              proofPhotos: [],
+              notes: [],
+              reschedule: null,
+            },
+            orderNotes: [],
+          }
+          next.set(id, {
+            detail: placeholder,
+            activity: [],
+            loading: true,
+            error: null,
+          })
         }
       }
       return next
     })
     ;(async () => {
-      try {
-        const fetched = await fetchOrderDetail(id)
+      let finished = false
+      const watchdog = setTimeout(() => {
+        if (finished) return
         setOrders((prev) => {
           const next = new Map(prev)
           const cur = next.get(id)
-          if (!fetched) {
-            if (cur) next.set(id, { ...cur, loading: false })
+          if (!cur) return prev
+          next.set(id, {
+            ...cur,
+            loading: false,
+            error:
+              cur.error ??
+              "Unable to load order details. Please try again.",
+          })
+          return next
+        })
+      }, 10000)
+      try {
+        const fetched = await fetchOrderDetail(id)
+        finished = true
+        clearTimeout(watchdog)
+        setOrders((prev) => {
+          const next = new Map(prev)
+          const cur = next.get(id)
+          if (fetched === null) {
+            // 404 not found
+            if (cur) {
+              next.set(id, {
+                ...cur,
+                loading: false,
+                error: `Order ${id} not found.`,
+              })
+            }
             return next
           }
           const base = cur ?? {
@@ -120,15 +195,73 @@ export function OrdersWorkspaceProvider({
             loading: false,
             error: null,
           })
+          hydratedFromBackendRef.current.add(id)
           return next
         })
-        hydratedFromBackendRef.current.add(id)
       } catch (err) {
+        finished = true
+        clearTimeout(watchdog)
         const msg = err instanceof Error ? err.message : String(err)
         setOrders((prev) => {
           const next = new Map(prev)
           const cur = next.get(id)
-          if (cur) next.set(id, { ...cur, loading: false, error: msg })
+          if (!cur) {
+            const placeholder: DemoOrderDetail = {
+              id,
+              orderNumber: `#${id}`,
+              createdAt: new Date(),
+              status: "pending",
+              paymentStatus: "unpaid",
+              paymentMethod: "cash_on_delivery",
+              source: "saas",
+              customerName: "",
+              customerPhone: "",
+              customerEmail: "",
+              address: { zone: null, street: null, buildingNumber: null, location: null },
+              subtotal: 0,
+              deliveryFee: 0,
+              discount: 0,
+              taxes: 0,
+              total: 0,
+              lines: [],
+              tags: [],
+              fulfillment: {
+                status: "unassigned",
+                assignedTo: null,
+                etaMinutes: null,
+                startedAt: null,
+                completedAt: null,
+                failedAt: null,
+                reason: null,
+              },
+              delivery: {
+                status: "pending",
+                driver: null,
+                vehicle: null,
+                pickupAt: null,
+                deliveredAt: null,
+                proofPhotos: [],
+                notes: [],
+                reschedule: null,
+              },
+              orderNotes: [],
+            }
+            next.set(id, {
+              detail: placeholder,
+              activity: [],
+              loading: false,
+              error: msg || "Unable to load order details. Please try again.",
+            })
+          } else {
+            next.set(id, {
+              ...cur,
+              loading: false,
+              error:
+                cur.error && !force
+                  ? cur.error
+                  : msg || "Unable to load order details. Please try again.",
+            })
+          }
           return next
         })
         console.warn(`[workspace] failed to hydrate order detail from backend`, err)

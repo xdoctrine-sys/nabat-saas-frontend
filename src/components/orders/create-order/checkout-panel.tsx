@@ -184,47 +184,36 @@ export function CheckoutPanel({
         try {
           backendResult = await createOrderBackend(submitPayload)
           const summaryOrder = backendResult.summary ?? null
-          if (summaryOrder) {
-            const detailLines = draft.cart.map((l) => {
-              const addonsSum = l.addons.reduce((s, a) => s + a.price, 0)
-              const unit = l.product.price + addonsSum
-              return {
-                productId: l.productId,
-                productName: l.product.name,
-                quantity: l.quantity,
-                unitPrice: unit,
-                addons: l.addons,
-                lineTotal: l.quantity * unit,
-              }
-            })
-            createdOrder = {
-              orderNumber: backendResult.orderNumber || summaryOrder.orderNumber,
-              customerName: summaryOrder.customerName || values.customerName,
-              mobileNumber: summaryOrder.customerPhone || values.mobileNumber,
-              address,
-              lines: detailLines,
-              subtotal,
-              selectedDiscount: discountCalc.selectedDiscount,
-              discountPercentage: discountCalc.percentage,
-              discountAmount: discountCalc.amount,
-              total: total,
-              createdAt: summaryOrder.createdAt instanceof Date
+          const detailLines = draft.cart.map((l) => {
+            const addonsSum = l.addons.reduce((s, a) => s + a.price, 0)
+            const unit = l.product.price + addonsSum
+            return {
+              productId: l.productId,
+              productName: l.product.name,
+              quantity: l.quantity,
+              unitPrice: unit,
+              addons: [],
+              lineTotal: l.quantity * unit,
+            }
+          })
+          createdOrder = {
+            orderNumber:
+              backendResult.orderNumber ||
+              summaryOrder?.orderNumber ||
+              `NB-${backendResult.orderId || Date.now()}`,
+            customerName: summaryOrder?.customerName || values.customerName,
+            mobileNumber: summaryOrder?.customerPhone || values.mobileNumber,
+            address,
+            lines: detailLines,
+            subtotal,
+            selectedDiscount: discountCalc.selectedDiscount,
+            discountPercentage: discountCalc.percentage,
+            discountAmount: discountCalc.amount,
+            total: total,
+            createdAt:
+              summaryOrder?.createdAt instanceof Date
                 ? summaryOrder.createdAt
                 : new Date(),
-            }
-          } else {
-            createdOrder = await createDemoOrder({
-              cart: draft.cart,
-              customerName: values.customerName,
-              mobileNumber: values.mobileNumber,
-              address,
-              subtotal,
-              selectedDiscount: discountCalc.selectedDiscount,
-              discountPercentage: discountCalc.percentage,
-              discountAmount: discountCalc.amount,
-              total,
-            })
-            if (backendResult.orderNumber) createdOrder.orderNumber = backendResult.orderNumber
           }
         } catch (err) {
           if (err instanceof ApiCreateOrderError) {
@@ -240,21 +229,21 @@ export function CheckoutPanel({
               setSubmitError(
                 combinedMsg || "Invalid order submission. Please check the highlighted fields."
               )
-              return
+            } else if (err.status === 401) {
+              setSubmitError(
+                "Session expired. Please refresh the page and login again."
+              )
+            } else {
+              setSubmitError(
+                `${err.message || "Unable to create order."}${
+                  err.status ? ` (HTTP ${err.status})` : ""
+                }`
+              )
             }
+          } else {
+            const msg = err instanceof Error ? err.message : String(err)
+            setSubmitError(msg || "Unable to create order. Please try again.")
           }
-          const fallbackCreated = await createDemoOrder({
-            cart: draft.cart,
-            customerName: values.customerName,
-            mobileNumber: values.mobileNumber,
-            address,
-            subtotal,
-            selectedDiscount: discountCalc.selectedDiscount,
-            discountPercentage: discountCalc.percentage,
-            discountAmount: discountCalc.amount,
-            total,
-          })
-          onOrderCreated?.(fallbackCreated)
           return
         }
       } else {

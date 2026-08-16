@@ -447,9 +447,25 @@ export async function fetchOrdersList(
     } else if (resp && typeof resp === "object" && Array.isArray((resp as any).data)) {
       results = (resp as any).data
     }
+    if (!Array.isArray(results) || results.length === 0) {
+      return []
+    }
     return results.map(mapApiOrderSummaryToWorkspaceOrder)
   } catch (err) {
-    return fallbackWarn("GET /api/orders/", fallbackOrders.slice(), err, notify)
+    const msg = err instanceof Error ? err.message : String(err)
+    const status = (err as any)?.status
+    if (notify) {
+      try {
+        notify(
+          "Unable to load orders",
+          msg || `GET /api/orders/ failed${status ? ` (HTTP ${status})` : ""}`,
+          "destructive"
+        )
+      } catch {
+        void 0
+      }
+    }
+    throw err
   }
 }
 
@@ -459,16 +475,31 @@ export async function fetchOrderDetail(
 ): Promise<{ detail: DemoOrderDetail; activity: OrderActivityEvent[] } | null> {
   if (!USE_BACKEND_API) return null
   try {
-    const numericId = /^\d+$/.test(orderId) ? orderId : orderId.replace(/^\D+/, "") || "0"
+    const numericMatch = /(\d+)/.exec(String(orderId || ""))
+    const numericId = numericMatch ? numericMatch[1] : String(orderId || "0")
     const api = await apiFetch<ApiOrderDetailRaw>(`/orders/${encodeURIComponent(numericId)}/`, {
       method: "GET",
     })
-    if (!api || typeof api !== "object") return null
+    if (!api || typeof api !== "object") {
+      return null
+    }
     return mapApiOrderDetailToWorkspaceOrderDetail(api)
   } catch (err) {
     const status = (err as any)?.status
     if (status === 404) return null
-    return fallbackWarn(`GET /api/orders/${orderId}/`, null, err, notify)
+    const msg = err instanceof Error ? err.message : String(err)
+    if (notify) {
+      try {
+        notify(
+          "Unable to load order details",
+          msg || `GET /api/orders/${orderId}/ failed${status ? ` (HTTP ${status})` : ""}`,
+          "destructive"
+        )
+      } catch {
+        void 0
+      }
+    }
+    throw err
   }
 }
 
@@ -515,66 +546,55 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
       const mapped: ApiCreateOrderItem = {
         product_id: productId,
         quantity: Math.max(1, Math.floor(l.quantity || 1)),
-        unit_price: Number(l.product?.price) || 0,
-      }
-      if (Array.isArray(l.addons) && l.addons.length > 0) {
-        const mappedAddons: ApiCreateOrderItem["addons"] = l.addons
-          .map((a) => {
-            const backId = toBackendProductId(a.productId)
-            if (!backId) return null
-            return {
-              product_id: backId,
-              quantity: 1,
-              unit_price: Number(a.price) || 0,
-            } as const
-          })
-          .filter((x): x is NonNullable<typeof x> => !!x)
-        if (mappedAddons.length > 0) mapped.addons = mappedAddons
+        addons: [],
       }
       return mapped
     })
     .filter((x): x is NonNullable<typeof x> => !!x)
   if (items.length === 0) return null
-  const address: ApiCreateOrderAddress | undefined = (() => {
-    const zone = input.address?.zone ? String(input.address.zone).trim() || null : null
-    const street = input.address?.street ? String(input.address.street).trim() || null : null
-    const building_number = input.address?.buildingNumber ? String(input.address.buildingNumber).trim() || null : null
-    const latitude = input.address?.location?.latitude ? Number(input.address.location.latitude) : null
-    const longitude = input.address?.location?.longitude ? Number(input.address.location.longitude) : null
-    const location_label = input.address?.location?.locationLabel
-      ? String(input.address.location.locationLabel).trim() || null
-      : null
-    if (
-      !zone &&
-      !street &&
-      !building_number &&
-      latitude == null &&
-      longitude == null &&
-      !location_label
-    ) return undefined
-    return {
-      zone,
-      street,
-      building_number,
-      latitude,
-      longitude,
-      location_label,
-    }
-  })()
+
+  const zone = input.address?.zone ? String(input.address.zone).trim() || null : null
+  const street = input.address?.street ? String(input.address.street).trim() || null : null
+  const building = input.address?.buildingNumber ? String(input.address.buildingNumber).trim() || null : null
+  const latitude = input.address?.location?.latitude ? Number(input.address.location.latitude) : null
+  const longitude = input.address?.location?.longitude ? Number(input.address.location.longitude) : null
+  const label = input.address?.location?.locationLabel
+    ? String(input.address.location.locationLabel).trim() || null
+    : null
+
+  const rawParts = [zone, street, building && `Bldg ${building}`, label].filter(Boolean)
+  const hasAnyAddress = zone || street || building || latitude != null || longitude != null || label
+
+  const address: ApiCreateOrderRequest["address"] = hasAnyAddress
+    ? {
+        zone: zone ?? null,
+        street: street ?? null,
+        building: building ?? null,
+        raw: rawParts.length > 0 ? rawParts.join(" - ") : null,
+        location_url: label ?? null,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
+      }
+    : null
+
+  const totalDiscount = Number(input.discountAmount ?? 0) || 0
+  const deliveryFee = Number(input.deliveryFee ?? 0) || 0
+
   const payload: ApiCreateOrderRequest = {
-    customer_name: input.customerName.trim(),
-    customer_phone: String(input.mobileNumber || "").trim(),
+    customer: {
+      name: input.customerName.trim(),
+      phone: String(input.mobileNumber || "").trim(),
+      email: input.email ? String(input.email).trim() || null : null,
+      notes: null,
+    },
     items,
+    payment_method: input.paymentMethod ? String(input.paymentMethod).trim() : "cash",
+    payment_status: input.paymentStatus ? String(input.paymentStatus).trim() : "unpaid",
+    delivery_fee: deliveryFee,
+    discount: totalDiscount,
+    notes: input.notes ? String(input.notes).trim() || "Created from SaaS" : "Created from SaaS",
+    source: input.source || "saas_frontend",
   }
-  if (input.email) payload.customer_email = String(input.email).trim() || null
-  if (address) payload.address = address
-  if (input.paymentMethod != null) payload.payment_method = input.paymentMethod || null
-  if (input.paymentStatus != null) payload.payment_status = input.paymentStatus || null
-  if (input.deliveryFee != null) payload.delivery_fee = input.deliveryFee
-  if (input.discountPercentage != null) payload.discount_percentage = input.discountPercentage
-  if (input.discountAmount != null) payload.discount_amount = input.discountAmount
-  if (input.notes) payload.notes = input.notes
-  if (input.source) payload.source = input.source
   return payload
 }
 
