@@ -5,13 +5,15 @@ export interface CartLineAddon {
   productName: string
   price: number
   imagePrompt: string
+  quantity: number
 }
 
-export const addonFromProduct = (p: DemoProduct): CartLineAddon => ({
+export const addonFromProduct = (p: DemoProduct, quantity: number = 1): CartLineAddon => ({
   productId: p.id,
   productName: p.name,
   price: p.price,
   imagePrompt: p.imagePrompt,
+  quantity: Math.max(1, Math.floor(quantity || 1)),
 })
 
 export interface CartLine {
@@ -29,7 +31,7 @@ export interface OrderDraft {
 export const emptyOrderDraft = (): OrderDraft => ({ cart: [] })
 
 export const lineUnitPrice = (line: CartLine): number => {
-  const addonsSum = line.addons.reduce((s, a) => s + a.price, 0)
+  const addonsSum = line.addons.reduce((s, a) => s + a.price * Math.max(1, a.quantity || 1), 0)
   return line.product.price + addonsSum
 }
 

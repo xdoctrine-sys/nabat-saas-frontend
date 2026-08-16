@@ -70,47 +70,56 @@ export function CartItem({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Add-ons
               </div>
-              {line.addons.map((addon) => (
-                <div
-                  key={addon.productId}
-                  className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-2"
-                >
-                  <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
-                    <img
-                      src={imageForProduct(addon)}
-                      alt={addon.productName}
-                      className="h-full w-full object-cover"
-                      onError={(e) => {
-                        ;(e.currentTarget as HTMLImageElement).style.display =
-                          "none"
-                      }}
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="flex items-center gap-1 text-xs">
-                      <span className="text-primary">+</span>
-                      <span className="truncate text-foreground">
-                        {addon.productName}
-                      </span>
-                      <span className="ml-auto text-muted-foreground">
-                        {formatQAR(addon.price)}
-                      </span>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onRemoveAddon(line.id, addon.productId)}
-                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                    aria-label="Remove add-on"
+              {line.addons.map((addon) => {
+                const qty = Math.max(1, addon.quantity || 1)
+                const linePrice = addon.price * qty
+                return (
+                  <div
+                    key={addon.productId}
+                    className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-2"
                   >
-                    <span aria-hidden className="text-xs leading-none">
-                      ×
-                    </span>
-                  </Button>
-                </div>
-              ))}
+                    <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
+                      <img
+                        src={imageForProduct(addon)}
+                        alt={addon.productName}
+                        className="h-full w-full object-cover"
+                        onError={(e) => {
+                          ;(e.currentTarget as HTMLImageElement).style.display =
+                            "none"
+                        }}
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="flex items-center gap-1 text-xs">
+                        <span className="text-primary">+</span>
+                        <span className="truncate text-foreground">
+                          {addon.productName}
+                        </span>
+                        {qty > 1 ? (
+                          <span className="text-[11px] text-muted-foreground">
+                            × {qty}
+                          </span>
+                        ) : null}
+                        <span className="ml-auto text-muted-foreground">
+                          {formatQAR(linePrice)}
+                        </span>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => onRemoveAddon(line.id, addon.productId)}
+                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                      aria-label="Remove add-on"
+                    >
+                      <span aria-hidden className="text-xs leading-none">
+                        ×
+                      </span>
+                    </Button>
+                  </div>
+                )
+              })}
             </div>
           ) : null}
         </div>

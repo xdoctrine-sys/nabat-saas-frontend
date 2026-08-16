@@ -365,6 +365,7 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
       productName: a.productName,
       price: a.price,
       imagePrompt: "",
+      quantity: Math.max(1, a.quantity || 1),
     })),
     lineTotal: l.lineTotal,
   }))
@@ -563,10 +564,21 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
     .map((l) => {
       const productId = toBackendProductId(l.productId)
       if (!productId) return null
+      const itemAddons: NonNullable<ApiCreateOrderItem["addons"]> = l.addons
+        .map((a) => {
+          const addonProductId = toBackendProductId(a.productId)
+          if (!addonProductId) return null
+          const qty = Math.max(1, Math.floor(a.quantity || 1))
+          return {
+            product_id: addonProductId,
+            quantity: qty,
+          }
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x)
       const mapped: ApiCreateOrderItem = {
         product_id: productId,
         quantity: Math.max(1, Math.floor(l.quantity || 1)),
-        addons: [],
+        addons: itemAddons.length > 0 ? itemAddons : [],
       }
       return mapped
     })

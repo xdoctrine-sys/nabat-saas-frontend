@@ -185,14 +185,17 @@ export function CheckoutPanel({
           backendResult = await createOrderBackend(submitPayload)
           const summaryOrder = backendResult.summary ?? null
           const detailLines = draft.cart.map((l) => {
-            const addonsSum = l.addons.reduce((s, a) => s + a.price, 0)
+            const addonsSum = l.addons.reduce(
+              (s, a) => s + a.price * Math.max(1, a.quantity || 1),
+              0
+            )
             const unit = l.product.price + addonsSum
             return {
               productId: l.productId,
               productName: l.product.name,
               quantity: l.quantity,
               unitPrice: unit,
-              addons: [],
+              addons: l.addons.slice(),
               lineTotal: l.quantity * unit,
             }
           })
