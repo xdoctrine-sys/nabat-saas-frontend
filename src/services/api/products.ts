@@ -294,6 +294,118 @@ export async function fetchProducts(
   }
 }
 
+export interface RichAddon {
+  id: string
+  backendId: string
+  name: string
+  price: number
+  imagePrompt: string
+  category: ProductCategory
+  backendCategory: string | null
+  backendCategoryLabel: string | null
+}
+
+export interface FetchAddonsPageResult {
+  addons: RichAddon[]
+  count: number | null
+  page: number
+  pageSize: number
+  hasNext: boolean
+}
+
+function extractAddonCategory(a: ApiProductAddon): { key: string | null; label: string | null } {
+  const any = a as any
+  const candidatesKey: unknown[] = []
+  const candidatesLabel: unknown[] = []
+  if (typeof any.category === "object" && any.category !== null) {
+    const catObj = any.category as Record<string, unknown>
+    const slugOrId =
+      catObj.slug != null && String(catObj.slug).trim()
+        ? String(catObj.slug)
+        : catObj.id != null
+          ? String(catObj.id)
+          : null
+    if (slugOrId) candidatesKey.push(slugOrId)
+    candidatesLabel.push(
+      catObj.name_en,
+      catObj.name_ar,
+      catObj.name,
+      catObj.label,
+      catObj.title
+    )
+  } else if (typeof any.category === "string" && any.category.trim()) {
+    candidatesKey.push(any.category)
+    candidatesLabel.push(any.category)
+  } else if (
+    any.category != null &&
+    typeof any.category !== "object" &&
+    String(any.category).trim()
+  ) {
+    candidatesKey.push(String(any.category))
+    candidatesLabel.push(String(any.category))
+  }
+  if (any.categoryName != null) {
+    candidatesKey.push(any.categoryName)
+    candidatesLabel.push(any.categoryName)
+  }
+  if (any.type != null) {
+    candidatesKey.push(any.type)
+    candidatesLabel.push(any.type)
+  }
+  let key: string | null = null
+  for (const raw of candidatesKey) {
+    if (raw == null) continue
+    const s = String(raw).trim()
+    if (s) {
+      key = s
+      break
+    }
+  }
+  let label: string | null = null
+  for (const raw of candidatesLabel) {
+    if (raw == null) continue
+    const s = textFromLocalized(raw, "").trim()
+    if (s) {
+      label = s
+      break
+    }
+  }
+  return { key, label }
+}
+
+function normalizeRichAddonCategory(key: string | null): ProductCategory {
+  if (!key) return "pot"
+  const low = key.toLowerCase()
+  if (/plant|tree|seed|herb|flower|sapling|palm|cactus/.test(low)) return "plant"
+  if (/pot|planter|vase|urn|container/.test(low)) return "pot"
+  if (/bundle|combo|pack|set|with_pot|plantpot|plant_with_pot|kit|gift/.test(low)) return "plant_with_pot"
+  if (/accessor|addon|add-on|stone|deco|food|wrap|greeting|soil|fertil/.test(low)) return "pot"
+  return "pot"
+}
+
+function mapApiAddonToRichAddon(api: ApiProductAddon, pageIndex: number, inPageIdx: number): RichAddon | null {
+  const any = api as any
+  const backendId = String(any.id ?? "").trim()
+  if (!backendId) {
+    console.warn("[AddonSelector] invalid addon without id skipped", api)
+    return null
+  }
+  const safeName = pickAddonOrProductName(api, "Add-on")
+  const safePrice = pickProductPrice(api)
+  const imageSource = pickImageUrl(api)
+  const cat = extractAddonCategory(api)
+  return {
+    id: `addon-api-${backendId}`,
+    backendId,
+    name: safeName,
+    price: safePrice,
+    imagePrompt: imageSource,
+    category: normalizeRichAddonCategory(cat.key),
+    backendCategory: cat.key,
+    backendCategoryLabel: cat.label || cat.key,
+  }
+}
+
 export async function fetchProductAddons(
   productId: string | number,
   params: { page?: number; page_size?: number } = {},
@@ -329,6 +441,65 @@ export async function fetchProductAddons(
     console.warn(`[api:addons] GET /api/products/${productId}/addons/ failed`, err)
     return []
   }
+}
+
+export async function fetchProductAddonsRich(
+  productId: string | number,
+  params: { page?: number; page_size?: number } = {},
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void
+): Promise<FetchAddonsPageResult> {
+  const page = params.page ?? 1
+  const pageSize = params.page_size ?? 20
+  const empty: FetchAddonsPageResult = { addons: [], count: 0, page, pageSize, hasNext: false }
+  if (!USE_BACKEND_API) {
+    return { ...empty, count: null }
+  }
+  try {
+    const pid = typeof productId === "string" && /^p-api-\d+$/.test(productId)
+      ? productId.replace(/^p-api-/, "")
+      : String(productId)
+    const query: Record<string, string | number> = {}
+    query.page = page
+    query.page_size = pageSize
+    const resp = await apiFetch<unknown>(`/products/${encodeURIComponent(pid)}/addons/`, {
+      method: "GET",
+      query,
+    })
+    let results: ApiProductAddon[] = []
+    let count: number | null = null
+    let nextPresent = false
+    if (isPaginated<ApiProductAddon>(resp)) {
+      results = resp.results
+      count = typeof (resp as any).count === "number" ? (resp as any).count : null
+      nextPresent = !!(resp as any).next || !!(resp as any).hasNext || !!(resp as any).has_more
+    } else if (Array.isArray(resp)) {
+      results = resp as ApiProductAddon[]
+      count = results.length
+    } else if (resp && typeof resp === "object" && Array.isArray((resp as any).data)) {
+      results = (resp as any).data
+      if (typeof (resp as any).count === "number") count = (resp as any).count
+      nextPresent = !!(resp as any).next || !!(resp as any).hasNext || !!(resp as any).has_more
+    }
+    const active = results.filter((a) => a.is_active !== false)
+    let hasNext: boolean
+    if (count != null) {
+      hasNext = (page * pageSize) < count
+    } else if (nextPresent) {
+      hasNext = true
+    } else {
+      hasNext = active.length === pageSize
+    }
+    const addons: RichAddon[] = []
+    for (let i = 0; i < active.length; i++) {
+      const r = mapApiAddonToRichAddon(active[i], page, i)
+      if (r) addons.push(r)
+    }
+    return { addons, count, page, pageSize, hasNext }
+  } catch (err) {
+    console.warn(`[api:addons-rich] GET /api/products/${productId}/addons/?page=${page}&page_size=${pageSize} failed`, err)
+    throw err
+  }
+  void notify
 }
 
 void API_BASE_URL

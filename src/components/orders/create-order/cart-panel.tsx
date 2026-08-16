@@ -275,6 +275,7 @@ export function CartPanel({
         line={selectedLineCurrent}
         onClose={() => setSelectedAddonLine(null)}
         onAdd={onAddAddon}
+        onRemove={onRemoveAddon}
       />
     </div>
   )
