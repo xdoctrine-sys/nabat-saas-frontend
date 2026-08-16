@@ -17,7 +17,6 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import { useToast } from "@/hooks/use-toast"
 import {
   DATE_RANGES,
   demoOrders as defaultDemoOrders,
@@ -43,6 +42,27 @@ import {
 import { OrdersWorkspaceContext } from "@/contexts/orders-workspace"
 import { fetchOrdersList } from "@/services/api/orders"
 import { USE_BACKEND_API } from "@/services/api/client"
+
+interface MinimalToast {
+  toast: (opts: {
+    variant?: "default" | "destructive"
+    title?: string
+    description?: string
+    duration?: number
+  }) => void
+}
+
+function useFallbackToast(): MinimalToast {
+  const toast = React.useCallback<MinimalToast["toast"]>((opts) => {
+    const line = [opts.title, opts.description].filter(Boolean).join(" — ")
+    if (opts.variant === "destructive") {
+      console.error("[toast:error]", line)
+    } else {
+      console.info("[toast]", line)
+    }
+  }, [])
+  return React.useMemo(() => ({ toast }), [toast])
+}
 
 function isSameDay(a: Date, b: Date): boolean {
   return (
@@ -89,7 +109,7 @@ export function RecentOrders({
   onSelectOrder?: (order: DemoOrder) => void
 }) {
   const workspace = React.useContext(OrdersWorkspaceContext)
-  const toast = useToast()
+  const toast = useFallbackToast()
   const navigate = useNavigate()
   const { orderId: orderIdFromUrl } = useParams<{ orderId?: string }>()
   const today = React.useMemo(() => new Date(), [])
