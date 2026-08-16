@@ -323,7 +323,7 @@ export function AddonModal(props: AddonModalProps) {
         </DialogHeader>
 
         <Command
-          className="rounded-xl! border border-border/70 bg-background shadow-none!"
+          className="rounded-xl border border-border/70 bg-background shadow-none"
           shouldFilter={false}
           loop
         >
@@ -333,7 +333,7 @@ export function AddonModal(props: AddonModalProps) {
             onValueChange={setSearch}
             placeholder="Search products..."
             data-addon-search="true"
-            className="h-9!"
+            className="h-9"
           />
 
           {hasRealCategories && (
@@ -455,7 +455,7 @@ export function AddonModal(props: AddonModalProps) {
                         <li key={a.id} data-addon-modal-card="true">
                           <CommandItem
                             value={`${a.name} ${((a as any).backendCategory) || a.category || ""} ${a.price}`.trim()}
-                            className="!rounded-lg! !p-0 my-0.5 group data-[selected=true]:bg-transparent"
+                            className="rounded-lg p-0 my-0.5 group data-[selected=true]:bg-transparent"
                             onSelect={() => {
                               if (!line) return
                               if (added) onRemove?.(line.id, a.id)
@@ -583,7 +583,7 @@ export function AddonModal(props: AddonModalProps) {
           </ScrollArea>
         </Command>
 
-        <DialogFooter className="sm:justify-between items-center! gap-2">
+        <DialogFooter className="sm:justify-between items-center gap-2">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Badge
               variant={selectedCount > 0 ? "default" : "outline"}
