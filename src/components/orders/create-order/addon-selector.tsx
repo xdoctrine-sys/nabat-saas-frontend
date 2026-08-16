@@ -249,6 +249,27 @@ export function AddonModal({
       })
       const selectorCard = document.querySelector('[data-addon-modal="true"]') as HTMLElement | null
       console.info("[AddonModal] card rect", selectorCard?.getBoundingClientRect?.())
+
+      const input = document.querySelector(
+        '[data-addon-search="true"]'
+      ) as HTMLInputElement | null
+      const list = document.querySelector(
+        '[data-addon-list="true"]'
+      ) as HTMLElement | null
+      console.info("[AddonModal] search input", {
+        exists: !!input,
+        disabled: input?.disabled,
+        readOnly: input?.readOnly,
+        pointerEvents: input ? getComputedStyle(input).pointerEvents : "n/a",
+        rect: input?.getBoundingClientRect?.(),
+      })
+      console.info("[AddonModal] list scroll", {
+        exists: !!list,
+        scrollHeight: list?.scrollHeight,
+        clientHeight: list?.clientHeight,
+        overflowY: list ? getComputedStyle(list).overflowY : "n/a",
+        pointerEvents: list ? getComputedStyle(list).pointerEvents : "n/a",
+      })
     }
     raf = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(logRect)
@@ -306,6 +327,7 @@ export function AddonModal({
         <div
           ref={cardRef}
           data-addon-modal="true"
+          data-addon-modal-card="true"
           style={{
             width: "min(620px, calc(100vw - 32px))",
             maxWidth: "min(620px, calc(100vw - 32px))",
@@ -325,9 +347,7 @@ export function AddonModal({
         >
           <div
             style={{
-              position: "sticky",
-              top: 0,
-              zIndex: 10,
+              flexShrink: 0,
               display: "flex",
               alignItems: "flex-start",
               justifyContent: "space-between",
@@ -335,6 +355,7 @@ export function AddonModal({
               padding: "18px 22px 14px 22px",
               borderBottom: "1px solid rgb(230 232 240 / 1)",
               background: "#ffffff",
+              pointerEvents: "auto",
             }}
           >
             <div
@@ -389,6 +410,7 @@ export function AddonModal({
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
+                pointerEvents: "auto",
               }}
               onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.background = "rgb(243 244 246 / 1)")}
               onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.background = "transparent")}
@@ -399,12 +421,14 @@ export function AddonModal({
 
           <div
             style={{
+              flexShrink: 0,
               padding: "10px 22px 14px",
               borderBottom: "1px solid rgb(230 232 240 / 1)",
               background: "#fbfbfc",
+              pointerEvents: "auto",
             }}
           >
-            <div style={{ position: "relative", width: "100%" }}>
+            <div style={{ position: "relative", width: "100%", pointerEvents: "auto" }}>
               <Search
                 style={{
                   position: "absolute",
@@ -418,6 +442,7 @@ export function AddonModal({
                 }}
               />
               <input
+                data-addon-search="true"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search add-ons…"
@@ -433,161 +458,162 @@ export function AddonModal({
                   borderRadius: 10,
                   outline: "none",
                   boxSizing: "border-box",
+                  pointerEvents: "auto",
                 }}
               />
             </div>
           </div>
 
           <div
+            data-addon-list="true"
             style={{
               flex: "1 1 auto",
               minHeight: 0,
-              maxHeight: "55vh",
-              overflow: "hidden",
-              position: "relative",
+              overflowY: "auto",
+              overflowX: "hidden",
+              padding: 14,
+              pointerEvents: "auto",
+              WebkitOverflowScrolling: "touch",
+              background: "#ffffff",
             }}
           >
-            <ScrollArea className="h-full w-full">
-              <div style={{ padding: 14 }}>
-                {remoteError ? (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: "32px 12px", textAlign: "center" }}>
-                    <div style={{ display: "inline-flex", width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: "9999px", background: "rgb(239 68 68 / 0.10)", color: "rgb(220 38 38 / 1)" }}>
-                      <AlertCircle style={{ width: 20, height: 20 }} />
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: "#0b1220" }}>Unable to load add-ons</div>
-                      <div style={{ fontSize: 12, color: "#5b6472", maxWidth: 400 }}>{remoteError}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => loadAddons()}
+            {remoteError ? (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: "32px 12px", textAlign: "center" }}>
+                <div style={{ display: "inline-flex", width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: "9999px", background: "rgb(239 68 68 / 0.10)", color: "rgb(220 38 38 / 1)" }}>
+                  <AlertCircle style={{ width: 20, height: 20 }} />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: "#0b1220" }}>Unable to load add-ons</div>
+                  <div style={{ fontSize: 12, color: "#5b6472", maxWidth: 400 }}>{remoteError}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadAddons()}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    height: 32,
+                    padding: "0 12px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "#0b1220",
+                    background: "#ffffff",
+                    border: "1px solid rgb(222 225 235 / 1)",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    pointerEvents: "auto",
+                  }}
+                >
+                  <RefreshCw style={{ width: 14, height: 14 }} />
+                  Retry
+                </button>
+              </div>
+            ) : USE_BACKEND_API && remoteLoading ? (
+              <div style={{ padding: 4 }}>
+                <Skeleton className="mb-2 h-14 w-full rounded-lg" />
+                <Skeleton className="mb-2 h-14 w-full rounded-lg" />
+                <Skeleton className="mb-2 h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+              </div>
+            ) : list.length === 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, padding: "32px 12px", textAlign: "center" }}>
+                <div style={{ display: "inline-flex", width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: "9999px", background: "rgb(243 244 246 / 1)", color: "#7a8494" }}>
+                  <Loader2 style={{ width: 16, height: 16 }} />
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: "#0b1220" }}>No add-ons available for this product.</div>
+                <div style={{ fontSize: 12, color: "#5b6472", maxWidth: 400 }}>
+                  {USE_BACKEND_API ? "This product has no compatible add-ons yet." : "No matching add-ons in demo catalogue."}
+                </div>
+              </div>
+            ) : (
+              <ul style={{ display: "flex", flexDirection: "column", gap: 8, padding: 2 }}>
+                {list.map((p) => {
+                  const addedQty = getAddedQuantity(p.id)
+                  const isAdded = addedQty > 0
+                  return (
+                    <li
+                      key={p.id}
                       style={{
-                        display: "inline-flex",
+                        display: "flex",
                         alignItems: "center",
-                        gap: 6,
-                        height: 32,
-                        padding: "0 12px",
-                        fontSize: 12,
-                        fontWeight: 500,
-                        color: "#0b1220",
-                        background: "#ffffff",
-                        border: "1px solid rgb(222 225 235 / 1)",
-                        borderRadius: 8,
-                        cursor: "pointer",
+                        gap: 12,
+                        padding: 12,
+                        borderRadius: 10,
+                        border: isAdded
+                          ? "1px solid rgb(22 163 74 / 0.35)"
+                          : "1px solid rgb(226 229 238 / 1)",
+                        background: isAdded ? "rgb(22 163 74 / 0.06)" : "#ffffff",
                       }}
                     >
-                      <RefreshCw style={{ width: 14, height: 14 }} />
-                      Retry
-                    </button>
-                  </div>
-                ) : USE_BACKEND_API && remoteLoading ? (
-                  <div style={{ padding: 4 }}>
-                    <Skeleton className="mb-2 h-14 w-full rounded-lg" />
-                    <Skeleton className="mb-2 h-14 w-full rounded-lg" />
-                    <Skeleton className="mb-2 h-14 w-full rounded-lg" />
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                  </div>
-                ) : list.length === 0 ? (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, padding: "32px 12px", textAlign: "center" }}>
-                    <div style={{ display: "inline-flex", width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: "9999px", background: "rgb(243 244 246 / 1)", color: "#7a8494" }}>
-                      <Loader2 style={{ width: 16, height: 16 }} />
-                    </div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: "#0b1220" }}>No add-ons available for this product.</div>
-                    <div style={{ fontSize: 12, color: "#5b6472", maxWidth: 400 }}>
-                      {USE_BACKEND_API ? "This product has no compatible add-ons yet." : "No matching add-ons in demo catalogue."}
-                    </div>
-                  </div>
-                ) : (
-                  <ul style={{ display: "flex", flexDirection: "column", gap: 8, padding: 2 }}>
-                    {list.map((p) => {
-                      const addedQty = getAddedQuantity(p.id)
-                      const isAdded = addedQty > 0
-                      return (
-                        <li
-                          key={p.id}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 12,
-                            padding: 12,
-                            borderRadius: 10,
-                            border: isAdded
-                              ? "1px solid rgb(22 163 74 / 0.35)"
-                              : "1px solid rgb(226 229 238 / 1)",
-                            background: isAdded ? "rgb(22 163 74 / 0.06)" : "#ffffff",
-                          }}
-                        >
-                          <div style={{ width: 44, height: 44, flexShrink: 0, overflow: "hidden", borderRadius: 8, border: "1px solid rgb(226 229 238 / 1)", background: "#f4f5f7" }}>
-                            <img
-                              src={imageForProduct(p)}
-                              alt={safeText(p.name, "Add-on")}
-                              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                              onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = "none")}
-                            />
-                          </div>
-                          <div style={{ display: "flex", minWidth: 0, flex: "1 1 auto", flexDirection: "column", gap: 2 }}>
-                            <div style={{ fontSize: 13, fontWeight: 500, color: "#0b1220", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {safeText(p.name, "Unnamed add-on")}
-                            </div>
-                            <div style={{ fontSize: 11, color: "#5b6472" }}>
-                              {formatQAR(p.price)}
-                              {isAdded ? (
-                                <span style={{ marginLeft: 8, color: "rgb(21 128 61 / 1)", fontWeight: 600 }}>
-                                  · Added × {addedQty}
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={isAdded}
-                            onClick={() => !isAdded && handleAdd(p)}
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: 4,
-                              flexShrink: 0,
-                              height: 32,
-                              padding: "0 12px",
-                              fontSize: 12,
-                              fontWeight: 600,
-                              borderRadius: 8,
-                              cursor: isAdded ? "default" : "pointer",
-                              border: isAdded
-                                ? "1px solid rgb(226 229 238 / 1)"
-                                : "1px solid rgb(226 229 238 / 1)",
-                              background: isAdded ? "#f4f5f7" : "#ffffff",
-                              color: isAdded ? "#5b6472" : "#0b1220",
-                              opacity: isAdded ? 0.95 : 1,
-                            }}
-                          >
-                            {isAdded ? (
-                              <>
-                                <X style={{ width: 14, height: 14, marginRight: 2 }} />
-                                Added
-                              </>
-                            ) : (
-                              <>
-                                <Plus style={{ width: 14, height: 14, marginRight: 2 }} />
-                                Add
-                              </>
-                            )}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </div>
-            </ScrollArea>
+                      <div style={{ width: 44, height: 44, flexShrink: 0, overflow: "hidden", borderRadius: 8, border: "1px solid rgb(226 229 238 / 1)", background: "#f4f5f7" }}>
+                        <img
+                          src={imageForProduct(p)}
+                          alt={safeText(p.name, "Add-on")}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                          onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = "none")}
+                        />
+                      </div>
+                      <div style={{ display: "flex", minWidth: 0, flex: "1 1 auto", flexDirection: "column", gap: 2 }}>
+                        <div style={{ fontSize: 13, fontWeight: 500, color: "#0b1220", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {safeText(p.name, "Unnamed add-on")}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#5b6472" }}>
+                          {formatQAR(p.price)}
+                          {isAdded ? (
+                            <span style={{ marginLeft: 8, color: "rgb(21 128 61 / 1)", fontWeight: 600 }}>
+                              · Added × {addedQty}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isAdded}
+                        onClick={() => !isAdded && handleAdd(p)}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 4,
+                          flexShrink: 0,
+                          height: 32,
+                          padding: "0 12px",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          borderRadius: 8,
+                          cursor: isAdded ? "default" : "pointer",
+                          border: isAdded
+                            ? "1px solid rgb(226 229 238 / 1)"
+                            : "1px solid rgb(226 229 238 / 1)",
+                          background: isAdded ? "#f4f5f7" : "#ffffff",
+                          color: isAdded ? "#5b6472" : "#0b1220",
+                          opacity: isAdded ? 0.95 : 1,
+                          pointerEvents: "auto",
+                        }}
+                      >
+                        {isAdded ? (
+                          <>
+                            <X style={{ width: 14, height: 14, marginRight: 2 }} />
+                            Added
+                          </>
+                        ) : (
+                          <>
+                            <Plus style={{ width: 14, height: 14, marginRight: 2 }} />
+                            Add
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </div>
 
           <div
             style={{
-              position: "sticky",
-              bottom: 0,
-              zIndex: 10,
+              flexShrink: 0,
               padding: "12px 22px 16px",
               borderTop: "1px solid rgb(230 232 240 / 1)",
               background: "#ffffff",
@@ -595,6 +621,7 @@ export function AddonModal({
               alignItems: "center",
               justifyContent: "flex-end",
               gap: 8,
+              pointerEvents: "auto",
             }}
           >
             <button
@@ -613,6 +640,7 @@ export function AddonModal({
                 border: "1px solid rgb(222 225 235 / 1)",
                 borderRadius: 10,
                 cursor: "pointer",
+                pointerEvents: "auto",
               }}
             >
               Done
