@@ -284,6 +284,3 @@ export const formatQAR = (n: number): string => {
   const rounded = Math.round(n * 100) / 100
   return `QAR ${rounded.toFixed(2)}`
 }
-
-export const imageForProduct = (p: { imagePrompt: string }): string =>
-  img(p.imagePrompt)
