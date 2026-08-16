@@ -477,13 +477,33 @@ export async function fetchOrderDetail(
   try {
     const numericMatch = /(\d+)/.exec(String(orderId || ""))
     const numericId = numericMatch ? numericMatch[1] : String(orderId || "0")
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[OrderDetail] apiFetch detail", {
+          inputOrderId: orderId,
+          numericId,
+          path: `/orders/${numericId}/`,
+        })
+      } catch {
+        void 0
+      }
+    }
     const api = await apiFetch<ApiOrderDetailRaw>(`/orders/${encodeURIComponent(numericId)}/`, {
       method: "GET",
     })
     if (!api || typeof api !== "object") {
       return null
     }
-    return mapApiOrderDetailToWorkspaceOrderDetail(api)
+    let mapped: { detail: DemoOrderDetail; activity: OrderActivityEvent[] }
+    try {
+      mapped = mapApiOrderDetailToWorkspaceOrderDetail(api)
+    } catch (mapperErr) {
+      console.error("[OrderDetail] mapper crash mapApiOrderDetailToWorkspaceOrderDetail failed", mapperErr)
+      throw mapperErr instanceof Error
+        ? mapperErr
+        : new Error(`Mapper failed: ${String(mapperErr)}`)
+    }
+    return mapped
   } catch (err) {
     const status = (err as any)?.status
     if (status === 404) return null

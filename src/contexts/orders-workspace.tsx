@@ -79,133 +79,38 @@ export function OrdersWorkspaceProvider({
     if (!USE_BACKEND_API) return
     if (!id) return
     if (loadingNowRef.current.has(id)) return
-    if (!force && hydratedFromBackendRef.current.has(id)) return
+
+    const currentSnapshot = ordersRef.current
+    const existingNow = currentSnapshot.get(id)
+    // Allow reload when current state is a loading placeholder (ensure() set loading but caller skipped load)
+    const isLoadingPlaceholder = !!existingNow?.loading
+    const hadBackendHydration = hydratedFromBackendRef.current.has(id)
+    if (!force && hadBackendHydration && !isLoadingPlaceholder) return
+
     loadingNowRef.current.add(id)
     if (force) hydratedFromBackendRef.current.delete(id)
 
-    setOrders((prev) => {
-      const next = new Map(prev)
-      const existing = next.get(id)
-      if (existing) {
-        next.set(id, { ...existing, loading: true, error: null })
-      } else {
-        const base = defaultDemoOrders.find((o) => o.id === id)
-        const seedDetail = base ? buildDemoOrderDetail(base) : null
-        const seedActivity = seedDetail ? buildDemoOrderActivity(seedDetail) : []
-        if (seedDetail) {
-          next.set(id, { detail: seedDetail, activity: seedActivity, loading: true, error: null })
-        } else {
-          // placeholder — will be overwritten by response OR error handler finally below
-          const placeholder: DemoOrderDetail = {
-            id,
-            orderNumber: `#${id}`,
-            createdAt: new Date(),
-            status: "pending",
-            paymentStatus: "unpaid",
-            paymentMethod: "cash_on_delivery",
-            source: "saas",
-            customerName: "",
-            customerPhone: "",
-            customerEmail: "",
-            address: { zone: null, street: null, buildingNumber: null, location: null },
-            subtotal: 0,
-            deliveryFee: 0,
-            discount: 0,
-            taxes: 0,
-            total: 0,
-            lines: [],
-            tags: [],
-            fulfillment: {
-              status: "unassigned",
-              assignedTo: null,
-              etaMinutes: null,
-              startedAt: null,
-              completedAt: null,
-              failedAt: null,
-              reason: null,
-            },
-            delivery: {
-              status: "pending",
-              driver: null,
-              vehicle: null,
-              pickupAt: null,
-              deliveredAt: null,
-              proofPhotos: [],
-              notes: [],
-              reschedule: null,
-            },
-            orderNotes: [],
-          }
-          next.set(id, {
-            detail: placeholder,
-            activity: [],
-            loading: true,
-            error: null,
-          })
-        }
-      }
-      return next
-    })
-    ;(async () => {
-      let finished = false
-      const watchdog = setTimeout(() => {
-        if (finished) return
-        setOrders((prev) => {
-          const next = new Map(prev)
-          const cur = next.get(id)
-          if (!cur) return prev
-          next.set(id, {
-            ...cur,
-            loading: false,
-            error:
-              cur.error ??
-              "Unable to load order details. Please try again.",
-          })
-          return next
-        })
-      }, 10000)
+    if (typeof console !== "undefined") {
       try {
-        const fetched = await fetchOrderDetail(id)
-        finished = true
-        clearTimeout(watchdog)
-        setOrders((prev) => {
-          const next = new Map(prev)
-          const cur = next.get(id)
-          if (fetched === null) {
-            // 404 not found
-            if (cur) {
-              next.set(id, {
-                ...cur,
-                loading: false,
-                error: `Order ${id} not found.`,
-              })
-            }
-            return next
-          }
-          const base = cur ?? {
-            detail: fetched.detail,
-            activity: fetched.activity,
-          }
-          next.set(id, {
-            detail: fetched.detail,
-            activity:
-              fetched.activity.length > 0
-                ? fetched.activity
-                : base.activity,
-            loading: false,
-            error: null,
-          })
-          hydratedFromBackendRef.current.add(id)
-          return next
-        })
-      } catch (err) {
-        finished = true
-        clearTimeout(watchdog)
-        const msg = err instanceof Error ? err.message : String(err)
-        setOrders((prev) => {
-          const next = new Map(prev)
-          const cur = next.get(id)
-          if (!cur) {
+        console.info("[OrderDetail] loading", id, { force, hadBackendHydration, isLoadingPlaceholder })
+      } catch {
+        void 0
+      }
+    }
+
+    setOrders((prev) => {
+      try {
+        const next = new Map(prev)
+        const existing = next.get(id)
+        if (existing) {
+          next.set(id, { ...existing, loading: true, error: null })
+        } else {
+          const base = defaultDemoOrders.find((o) => o.id === id)
+          const seedDetail = base ? buildDemoOrderDetail(base) : null
+          const seedActivity = seedDetail ? buildDemoOrderActivity(seedDetail) : []
+          if (seedDetail) {
+            next.set(id, { detail: seedDetail, activity: seedActivity, loading: true, error: null })
+          } else {
             const placeholder: DemoOrderDetail = {
               id,
               orderNumber: `#${id}`,
@@ -249,22 +154,198 @@ export function OrdersWorkspaceProvider({
             next.set(id, {
               detail: placeholder,
               activity: [],
-              loading: false,
-              error: msg || "Unable to load order details. Please try again.",
-            })
-          } else {
-            next.set(id, {
-              ...cur,
-              loading: false,
-              error:
-                cur.error && !force
-                  ? cur.error
-                  : msg || "Unable to load order details. Please try again.",
+              loading: true,
+              error: null,
             })
           }
-          return next
+        }
+        return next
+      } catch (setterErr) {
+        console.error("[OrderDetail] pre-request setState failed", id, setterErr)
+        return prev
+      }
+    })
+    ;(async () => {
+      let finished = false
+      let watchdogHandled = false
+      const watchdog = setTimeout(() => {
+        if (finished) return
+        watchdogHandled = true
+        if (typeof console !== "undefined") {
+          try {
+            console.error("[OrderDetail] timeout", id)
+          } catch {
+            void 0
+          }
+        }
+        try {
+          setOrders((prev) => {
+            try {
+              const next = new Map(prev)
+              const cur = next.get(id)
+              if (!cur) return prev
+              next.set(id, {
+                ...cur,
+                loading: false,
+                error:
+                  cur.error ??
+                  "Unable to load order details. Please try again.",
+              })
+              return next
+            } catch (innerErr) {
+              console.error("[OrderDetail] watchdog setState failed", innerErr)
+              return prev
+            }
+          })
+        } catch (_outer) {
+          void _outer
+        } finally {
+          loadingNowRef.current.delete(id)
+        }
+      }, 10000)
+      try {
+        const fetched = await fetchOrderDetail(id)
+        finished = true
+        clearTimeout(watchdog)
+        if (typeof console !== "undefined" && !watchdogHandled) {
+          try {
+            console.info("[OrderDetail] success", id, fetched === null ? "404" : "ok")
+          } catch {
+            void 0
+          }
+        }
+        if (watchdogHandled) {
+          return
+        }
+        setOrders((prev) => {
+          try {
+            const next = new Map(prev)
+            const cur = next.get(id)
+            if (fetched === null) {
+              if (cur) {
+                next.set(id, {
+                  ...cur,
+                  loading: false,
+                  error: `Order ${id} not found.`,
+                })
+              }
+              return next
+            }
+            const base = cur ?? {
+              detail: fetched.detail,
+              activity: fetched.activity,
+            }
+            next.set(id, {
+              detail: fetched.detail,
+              activity:
+                fetched.activity && fetched.activity.length > 0
+                  ? fetched.activity
+                  : base.activity,
+              loading: false,
+              error: null,
+            })
+            hydratedFromBackendRef.current.add(id)
+            return next
+          } catch (setterErr) {
+            console.error("[OrderDetail] success setState failed", id, setterErr)
+            const nextFallback = new Map(prev)
+            const curFallback = nextFallback.get(id)
+            if (curFallback) {
+              nextFallback.set(id, {
+                ...curFallback,
+                loading: false,
+                error:
+                  "Unable to load order details. Please try again.",
+              })
+            }
+            return nextFallback
+          }
         })
-        console.warn(`[workspace] failed to hydrate order detail from backend`, err)
+      } catch (err) {
+        finished = true
+        clearTimeout(watchdog)
+        if (typeof console !== "undefined" && !watchdogHandled) {
+          try {
+            console.error("[OrderDetail] failed", id, err)
+          } catch {
+            void 0
+          }
+        }
+        if (watchdogHandled) {
+          return
+        }
+        const msg = err instanceof Error ? err.message : String(err)
+        try {
+          setOrders((prev) => {
+            try {
+              const next = new Map(prev)
+              const cur = next.get(id)
+              if (!cur) {
+                const placeholder: DemoOrderDetail = {
+                  id,
+                  orderNumber: `#${id}`,
+                  createdAt: new Date(),
+                  status: "pending",
+                  paymentStatus: "unpaid",
+                  paymentMethod: "cash_on_delivery",
+                  source: "saas",
+                  customerName: "",
+                  customerPhone: "",
+                  customerEmail: "",
+                  address: { zone: null, street: null, buildingNumber: null, location: null },
+                  subtotal: 0,
+                  deliveryFee: 0,
+                  discount: 0,
+                  taxes: 0,
+                  total: 0,
+                  lines: [],
+                  tags: [],
+                  fulfillment: {
+                    status: "unassigned",
+                    assignedTo: null,
+                    etaMinutes: null,
+                    startedAt: null,
+                    completedAt: null,
+                    failedAt: null,
+                    reason: null,
+                  },
+                  delivery: {
+                    status: "pending",
+                    driver: null,
+                    vehicle: null,
+                    pickupAt: null,
+                    deliveredAt: null,
+                    proofPhotos: [],
+                    notes: [],
+                    reschedule: null,
+                  },
+                  orderNotes: [],
+                }
+                next.set(id, {
+                  detail: placeholder,
+                  activity: [],
+                  loading: false,
+                  error: msg || "Unable to load order details. Please try again.",
+                })
+              } else {
+                next.set(id, {
+                  ...cur,
+                  loading: false,
+                  error:
+                    cur.error && !force
+                      ? cur.error
+                      : msg || "Unable to load order details. Please try again.",
+                })
+              }
+              return next
+            } catch (setterErr) {
+              console.error("[OrderDetail] error setState failed", id, setterErr)
+              return prev
+            }
+          })
+        } catch (_outerCatch) {
+          void _outerCatch
+        }
       } finally {
         loadingNowRef.current.delete(id)
       }
