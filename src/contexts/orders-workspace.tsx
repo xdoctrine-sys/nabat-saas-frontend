@@ -13,6 +13,8 @@ import { USE_BACKEND_API } from "@/services/api/client"
 interface OrderDetailState {
   detail: DemoOrderDetail
   activity: OrderActivityEvent[]
+  loading?: boolean
+  error?: string | null
 }
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -32,6 +34,7 @@ interface OrdersWorkspaceContextValue {
       createdAt?: Date
     }
   ) => string
+  retryLoad: (orderId: string) => void
 }
 
 export const OrdersWorkspaceContext =
@@ -50,7 +53,7 @@ function buildInitialMap(): Map<string, OrderDetailState> {
   for (const base of defaultDemoOrders) {
     const detail = buildDemoOrderDetail(base)
     const activity = buildDemoOrderActivity(detail)
-    map.set(base.id, { detail, activity })
+    map.set(base.id, { detail, activity, loading: false, error: null })
   }
   return map
 }
@@ -65,40 +68,79 @@ export function OrdersWorkspaceProvider({
   const [selectedOrderId, setSelectedOrderId] = React.useState<string | null>(null)
   const ordersRef = React.useRef(orders)
   const hydratedFromBackendRef = React.useRef<Set<string>>(new Set())
+  const loadingNowRef = React.useRef<Set<string>>(new Set())
   React.useEffect(() => {
     ordersRef.current = orders
   }, [orders])
 
-  React.useEffect(() => {
+  const loadDetail = React.useCallback((id: string, force = false) => {
     if (!USE_BACKEND_API) return
-    let cancelled = false
-    if (!selectedOrderId) return
-    if (hydratedFromBackendRef.current.has(selectedOrderId)) return
-    hydratedFromBackendRef.current.add(selectedOrderId)
+    if (loadingNowRef.current.has(id)) return
+    if (!force && hydratedFromBackendRef.current.has(id)) return
+    loadingNowRef.current.add(id)
+    if (force) hydratedFromBackendRef.current.delete(id)
+
+    setOrders((prev) => {
+      const next = new Map(prev)
+      const existing = next.get(id)
+      if (existing) {
+        next.set(id, { ...existing, loading: true, error: null })
+      } else {
+        const base = defaultDemoOrders.find((o) => o.id === id)
+        const seedDetail = base ? buildDemoOrderDetail(base) : null
+        const seedActivity = seedDetail ? buildDemoOrderActivity(seedDetail) : []
+        if (seedDetail) {
+          next.set(id, { detail: seedDetail, activity: seedActivity, loading: true, error: null })
+        }
+      }
+      return next
+    })
     ;(async () => {
       try {
-        const fetched = await fetchOrderDetail(selectedOrderId)
-        if (cancelled || !fetched) return
+        const fetched = await fetchOrderDetail(id)
         setOrders((prev) => {
           const next = new Map(prev)
-          next.set(selectedOrderId, {
+          const cur = next.get(id)
+          if (!fetched) {
+            if (cur) next.set(id, { ...cur, loading: false })
+            return next
+          }
+          const base = cur ?? {
+            detail: fetched.detail,
+            activity: fetched.activity,
+          }
+          next.set(id, {
             detail: fetched.detail,
             activity:
               fetched.activity.length > 0
                 ? fetched.activity
-                : next.get(selectedOrderId)?.activity ?? [],
+                : base.activity,
+            loading: false,
+            error: null,
           })
           return next
         })
+        hydratedFromBackendRef.current.add(id)
       } catch (err) {
-        if (cancelled) return
+        const msg = err instanceof Error ? err.message : String(err)
+        setOrders((prev) => {
+          const next = new Map(prev)
+          const cur = next.get(id)
+          if (cur) next.set(id, { ...cur, loading: false, error: msg })
+          return next
+        })
         console.warn(`[workspace] failed to hydrate order detail from backend`, err)
+      } finally {
+        loadingNowRef.current.delete(id)
       }
     })()
-    return () => {
-      cancelled = true
-    }
-  }, [selectedOrderId])
+  }, [])
+
+  React.useEffect(() => {
+    if (!USE_BACKEND_API) return
+    if (!selectedOrderId) return
+    loadDetail(selectedOrderId, false)
+  }, [selectedOrderId, loadDetail])
 
   const ensure = React.useCallback((id: string): OrderDetailState => {
     const current = ordersRef.current
@@ -108,7 +150,7 @@ export function OrdersWorkspaceProvider({
     if (!base) throw new Error(`Unknown order id ${id}`)
     const detail = buildDemoOrderDetail(base)
     const activity = buildDemoOrderActivity(detail)
-    const state = { detail, activity }
+    const state: OrderDetailState = { detail, activity, loading: false, error: null }
     setOrders((prev) => {
       if (prev.has(id)) return prev
       const next = new Map(prev)
@@ -130,6 +172,10 @@ export function OrdersWorkspaceProvider({
   const clearSelection = React.useCallback(() => {
     setSelectedOrderId(null)
   }, [])
+
+  const retryLoad = React.useCallback((orderId: string) => {
+    loadDetail(orderId, true)
+  }, [loadDetail])
 
   const updateOrder = React.useCallback(
     (
@@ -211,6 +257,7 @@ export function OrdersWorkspaceProvider({
     clearSelection,
     updateOrder,
     pushActivity,
+    retryLoad,
   }
 
   return (

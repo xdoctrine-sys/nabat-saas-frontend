@@ -3,9 +3,14 @@ import { HomePage } from "@/pages/HomePage"
 import { useOrdersWorkspace } from "@/contexts/orders-workspace"
 import type { DemoOrderDetail } from "@/data/demo-order-details"
 import type { OrderActivityEvent } from "@/data/demo-order-details"
+import * as React from "react"
+import { Skeleton } from "@/components/ui/skeleton"
+import { AlertTriangle, Loader2, RefreshCcw } from "lucide-react"
+import { Button } from "@/components/ui/button"
 
 function OrdersWorkspaceContent() {
-  const { orders, selectedOrderId, updateOrder, pushActivity } = useOrdersWorkspace()
+  const workspace = useOrdersWorkspace()
+  const { orders, selectedOrderId, updateOrder, pushActivity, retryLoad } = workspace
   const selected = selectedOrderId ? orders.get(selectedOrderId) ?? null : null
 
   if (!selected) {
@@ -16,19 +21,69 @@ function OrdersWorkspaceContent() {
     )
   }
 
+  const isLoading = !!selected.loading
+  const errorMsg = selected.error ?? null
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
-      <OrderDetailsViewDirect
-        detail={selected.detail}
-        activity={selected.activity}
-        onUpdate={(updater) => updateOrder(selected.detail.id, updater)}
-        onPushActivity={(evt) => pushActivity(selected.detail.id, evt)}
-      />
+      {isLoading && (
+        <div className="pointer-events-none absolute inset-0 z-20 bg-background/40 backdrop-blur-[1px] flex items-start justify-center pt-6">
+          <div className="flex items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Loading order details…</span>
+          </div>
+        </div>
+      )}
+      {errorMsg && !isLoading ? (
+        <OrderDetailErrorPanel
+          message={errorMsg}
+          onRetry={() => retryLoad(selected.detail.id)}
+        />
+      ) : (
+        <OrderDetailsViewDirect
+          loading={isLoading}
+          detail={selected.detail}
+          activity={selected.activity}
+          onUpdate={(updater) => updateOrder(selected.detail.id, updater)}
+          onPushActivity={(evt) => pushActivity(selected.detail.id, evt)}
+        />
+      )}
+    </div>
+  )
+}
+
+function OrderDetailErrorPanel({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: () => void
+}) {
+  return (
+    <div className="flex h-full min-h-0 w-full items-center justify-center p-6">
+      <div className="w-full max-w-md rounded-xl border bg-card p-6 text-card-foreground shadow-sm">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="text-sm font-semibold">Unable to load order details. Please try again.</div>
+            <div className="text-xs text-muted-foreground break-words line-clamp-4">{message}</div>
+          </div>
+        </div>
+        <div className="mt-5 flex justify-end">
+          <Button type="button" size="sm" onClick={onRetry}>
+            <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+            Retry
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }
 
 interface OrderDetailsViewDirectProps {
+  loading?: boolean
   detail: DemoOrderDetail
   activity: OrderActivityEvent[]
   onUpdate: (
@@ -42,11 +97,15 @@ interface OrderDetailsViewDirectProps {
 }
 
 function OrderDetailsViewDirect({
+  loading,
   detail,
   activity,
   onUpdate,
   onPushActivity,
 }: OrderDetailsViewDirectProps) {
+  if (loading) {
+    return <OrderDetailSkeleton />
+  }
   return (
     <OrderDetailsView
       key={detail.id}
@@ -56,6 +115,85 @@ function OrderDetailsViewDirect({
       onPushActivity={onPushActivity}
       className="h-full w-full"
     />
+  )
+}
+
+function OrderDetailSkeleton() {
+  const cardSkeleton = (n: number) =>
+    Array.from({ length: n }).map((_, i) => (
+      <div key={i} className="flex flex-col gap-2 py-3">
+        <Skeleton className="h-4 w-1/3" />
+        <Skeleton className="h-3.5 w-3/4" />
+        <Skeleton className="h-3.5 w-1/2" />
+        <Skeleton className="h-3.5 w-2/3" />
+      </div>
+    ))
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      <div className="border-b border-border px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-2 flex-1">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-3.5 w-56" />
+          </div>
+          <Skeleton className="h-7 w-24 rounded-full" />
+          <div className="flex gap-2">
+            <Skeleton className="h-8 w-20 rounded-md" />
+            <Skeleton className="h-8 w-20 rounded-md" />
+          </div>
+        </div>
+      </div>
+      <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(0,1.6fr)_minmax(340px,1fr)]">
+        <div className="min-h-0 flex flex-col overflow-hidden lg:border-r border-sidebar-border border-b lg:border-b-0 bg-sidebar text-sidebar-foreground">
+          <div className="flex-1 min-h-0 overflow-auto px-4 py-3">
+            <section className="border-b">{cardSkeleton(1)}</section>
+            <section className="border-b">{cardSkeleton(1)}</section>
+            <section className="border-b">
+              <div className="flex flex-col gap-2 py-3">
+                <Skeleton className="h-4 w-1/4" />
+                <Skeleton className="h-9 w-full rounded-md" />
+                <Skeleton className="h-3.5 w-1/2" />
+              </div>
+            </section>
+            <section className="border-b">{cardSkeleton(1)}</section>
+            <section className="border-b">
+              <div className="flex flex-col gap-2 py-3">
+                <Skeleton className="h-4 w-1/3" />
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3 py-1.5">
+                    <Skeleton className="h-10 w-10 rounded-lg" />
+                    <div className="flex flex-1 flex-col gap-1">
+                      <Skeleton className="h-3.5 w-3/4" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
+                    <Skeleton className="h-4 w-16" />
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="border-b">{cardSkeleton(1)}</section>
+          </div>
+        </div>
+        <div className="hidden min-h-0 lg:flex lg:flex-col">
+          <div className="flex items-center justify-between border-b px-4 py-3">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-7 w-28 rounded-md" />
+          </div>
+          <div className="flex-1 overflow-auto px-4 py-3">
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-3.5 w-2/3" />
+              <Skeleton className="h-3.5 w-1/2" />
+              <Skeleton className="h-3.5 w-5/6" />
+              <Skeleton className="h-3.5 w-3/5" />
+              <Skeleton className="h-3.5 w-2/3" />
+              <Skeleton className="h-3.5 w-1/2" />
+              <Skeleton className="h-3.5 w-4/6" />
+              <div className="text-xs text-muted-foreground pt-2">Loading activity…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 

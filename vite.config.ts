@@ -20,6 +20,7 @@ export default defineConfig({
       includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
       manifest: {
         id: '/',
+        scope: '/',
         name: process.env.VITE_PWA_APP_NAME ?? 'Nabat SaaS',
         short_name: process.env.VITE_PWA_SHORT_NAME ?? 'Nabat',
         description:
@@ -58,7 +59,42 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg,jpeg,woff2}'],
+        navigateFallback: '/index.html',
+        navigateFallbackAllowlist: [/^\//],
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/auth\//,
+          /^\/static\//,
+          /^\/media\//,
+          /^\/admin/,
+          /^\/swagger/,
+          /^\/__vite_ping/,
+        ],
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              url.hostname !== location.hostname ||
+              url.pathname.startsWith('/api/') ||
+              url.pathname.startsWith('/auth/'),
+            handler: 'NetworkOnly',
+            method: 'GET',
+            options: {
+              cacheName: 'nabat-network-only',
+              plugins: [],
+            },
+          },
+          {
+            urlPattern: ({ url }) =>
+              url.hostname !== location.hostname ||
+              url.pathname.startsWith('/api/') ||
+              url.pathname.startsWith('/auth/'),
+            handler: 'NetworkOnly',
+            method: 'POST',
+            options: {
+              cacheName: 'nabat-network-only-post',
+              plugins: [],
+            },
+          },
           {
             urlPattern: /\/assets\//,
             handler: 'CacheFirst',
