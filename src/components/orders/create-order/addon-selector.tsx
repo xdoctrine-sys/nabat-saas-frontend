@@ -1,16 +1,8 @@
 import * as React from "react"
-import { Plus, X, Search, Loader2, AlertCircle, RefreshCw } from "lucide-react"
+import { Plus, X, Search, Loader2, AlertCircle, RefreshCw, ChevronDown, ChevronUp } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogTrigger,
-} from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { DemoProduct, ProductCategory } from "@/data/demo-products"
@@ -45,8 +37,8 @@ export function AddonSelector({
   onAdd,
   disabled,
 }: AddonSelectorProps) {
-  const [query, setQuery] = React.useState("")
   const [open, setOpen] = React.useState(false)
+  const [query, setQuery] = React.useState("")
   const [remoteAddons, setRemoteAddons] = React.useState<DemoProduct[] | null>(null)
   const [remoteLoading, setRemoteLoading] = React.useState<boolean>(false)
   const [remoteError, setRemoteError] = React.useState<string | null>(null)
@@ -60,6 +52,9 @@ export function AddonSelector({
   }, [line.productId])
 
   const loadAddons = React.useCallback(() => {
+    const lineId = line.id
+    const productId = productBackendId
+    console.info("[AddonSelector] open", { lineId, productId })
     if (!USE_BACKEND_API) {
       setRemoteAddons(null)
       setRemoteLoading(false)
@@ -70,9 +65,12 @@ export function AddonSelector({
     setRemoteLoading(true)
     setRemoteError(null)
     if (remoteAddons === null) setRemoteAddons([])
+    const url = `api/products/${encodeURIComponent(productId)}/addons/?page=1&page_size=50`
+    console.info("[AddonSelector] fetch", url)
     fetchProductAddons(productBackendId, { page: 1, page_size: 50 })
       .then((addons) => {
         if (cancelled) return
+        console.info("[AddonSelector] success", { count: addons.length })
         const converted: DemoProduct[] = addons.map((a) => {
           const safeName = safeText(a.productName, "Unnamed add-on") || "Unnamed add-on"
           if (safeName === "Unnamed add-on") {
@@ -91,7 +89,9 @@ export function AddonSelector({
       })
       .catch((e) => {
         if (cancelled) return
-        setRemoteError(e instanceof Error ? e.message : String(e) || "Unable to load add-ons")
+        const err = e instanceof Error ? e.message : String(e) || "Unable to load add-ons"
+        console.error("[AddonSelector] failed", e)
+        setRemoteError(err)
         setRemoteAddons([])
       })
       .finally(() => {
@@ -101,7 +101,7 @@ export function AddonSelector({
     return () => {
       cancelled = true
     }
-  }, [productBackendId, USE_BACKEND_API])
+  }, [line.id, productBackendId, USE_BACKEND_API])
 
   React.useEffect(() => {
     if (!open) return
@@ -129,9 +129,6 @@ export function AddonSelector({
     })
   }, [rawList, query])
 
-  const isProductAlreadyAdded = (id: string): boolean =>
-    line.addons.some((a) => a.productId === id || a.productName === id)
-
   const getAddedQuantity = (id: string): number => {
     const a = line.addons.find((x) => x.productId === id || x.productName === id)
     return a ? Math.max(1, a.quantity || 1) : 0
@@ -151,59 +148,69 @@ export function AddonSelector({
   )
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <div className="inline-flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabledFinal}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            className="h-7 gap-1 text-[11px]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add-on
-            {line.addons.length > 0 ? (
-              <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground">
-                {line.addons.reduce((s, a) => s + Math.max(1, a.quantity || 1), 0)}
-              </span>
-            ) : null}
-          </Button>
-        </div>
-      </DialogTrigger>
-      <DialogContent
-        showCloseButton
-        className="sm:max-w-[560px] max-w-[calc(100vw-24px)] max-h-[80vh] overflow-hidden p-0 [&>button]:top-3 [&>button]:right-3"
-      >
-        <div className="flex flex-col h-full max-h-[80vh]">
-          <DialogHeader className="gap-2 border-b px-4 py-3 sm:px-5 sm:pt-4">
-            <div className="pr-6">
-              <DialogTitle className="text-[11px] font-semibold uppercase tracking-wide text-foreground">
-                Add add-ons
-              </DialogTitle>
-              <DialogDescription asChild>
-                <div className="mt-1 truncate text-xs text-muted-foreground">
+    <div className="flex flex-col w-full">
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          type="button"
+          variant={open ? "secondary" : "outline"}
+          size="sm"
+          disabled={disabledFinal}
+          aria-expanded={open}
+          className="h-7 gap-1 text-[11px]"
+          onClick={() => {
+            if (disabledFinal) return
+            setOpen((prev) => !prev)
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Add-on
+          {line.addons.length > 0 ? (
+            <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground">
+              {line.addons.reduce((s, a) => s + Math.max(1, a.quantity || 1), 0)}
+            </span>
+          ) : null}
+          {open ? (
+            <ChevronUp className="ml-0.5 h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <ChevronDown className="ml-0.5 h-3.5 w-3.5" aria-hidden />
+          )}
+        </Button>
+      </div>
+      {open ? (
+        <div
+          role="region"
+          aria-label={`Add-ons for ${safeText(line.product.name, "product")}`}
+          className={cn(
+            "mt-3 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-sm"
+          )}
+          style={{ maxHeight: 360 }}
+        >
+          <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-background px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-foreground">
+                  Add add-ons
+                </div>
+                <div className="truncate text-[11px] text-muted-foreground">
                   {safeText(line.product.name, "Product")}
                 </div>
-              </DialogDescription>
+              </div>
             </div>
             <div className="relative w-full">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search add-ons..."
-                className="h-9 w-full pl-8 text-sm"
+                className="h-8 w-full pl-7 text-xs"
                 autoFocus
               />
             </div>
-          </DialogHeader>
-          <ScrollArea className="flex-1 min-h-0 max-h-[calc(80vh-130px)]">
-            <div className="px-3 py-3 sm:px-5">
+          </div>
+          <ScrollArea className="flex-1 min-h-0" style={{ maxHeight: 260 }}>
+            <div className="p-2">
               {remoteError ? (
-                <div className="flex flex-col items-center justify-center gap-3 px-2 py-10 text-center">
+                <div className="flex flex-col items-center justify-center gap-3 px-2 py-6 text-center">
                   <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
                     <AlertCircle className="h-5 w-5" />
                   </div>
@@ -231,10 +238,9 @@ export function AddonSelector({
                   <Skeleton className="h-14 w-full rounded-lg" />
                   <Skeleton className="h-14 w-full rounded-lg" />
                   <Skeleton className="h-14 w-full rounded-lg" />
-                  <Skeleton className="h-14 w-full rounded-lg" />
                 </div>
               ) : list.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-1 px-2 py-10 text-center">
+                <div className="flex flex-col items-center justify-center gap-1 px-2 py-6 text-center">
                   <div className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-muted text-muted-foreground">
                     <Loader2 className="h-4 w-4" />
                   </div>
@@ -248,7 +254,7 @@ export function AddonSelector({
                   </div>
                 </div>
               ) : (
-                <ul className="flex flex-col gap-1.5 p-0.5">
+                <ul className="flex flex-col gap-1.5 p-1">
                   {list.map((p) => {
                     const addedQty = getAddedQuantity(p.id)
                     const isAdded = addedQty > 0
@@ -256,13 +262,13 @@ export function AddonSelector({
                       <li
                         key={p.id}
                         className={cn(
-                          "flex items-center gap-3 rounded-lg border p-2.5 transition-colors",
+                          "flex items-center gap-2 rounded-lg border p-2 transition-colors",
                           isAdded
                             ? "border-primary bg-primary/5"
                             : "border-border hover:border-primary/50 hover:bg-muted/30"
                         )}
                       >
-                        <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
+                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
                           <img
                             src={imageForProduct(p)}
                             alt={safeText(p.name, "Add-on")}
@@ -274,7 +280,7 @@ export function AddonSelector({
                           />
                         </div>
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <div className="truncate text-sm font-medium text-foreground">
+                          <div className="truncate text-xs font-medium text-foreground">
                             {safeText(p.name, "Unnamed add-on")}
                           </div>
                           <div className="text-[11px] text-muted-foreground">
@@ -292,7 +298,7 @@ export function AddonSelector({
                           size="sm"
                           onClick={() => !isAdded && handleAdd(p)}
                           disabled={isAdded}
-                          className="h-8 shrink-0 text-xs"
+                          className="h-7 shrink-0 text-[11px]"
                         >
                           {isAdded ? (
                             <>
@@ -314,8 +320,8 @@ export function AddonSelector({
             </div>
           </ScrollArea>
         </div>
-      </DialogContent>
-    </Dialog>
+      ) : null}
+    </div>
   )
 }
 
