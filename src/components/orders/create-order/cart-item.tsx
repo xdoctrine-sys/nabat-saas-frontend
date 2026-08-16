@@ -38,6 +38,20 @@ export function CartItem({
   const total = lineTotalPrice(line)
   const imgRef = React.useRef<HTMLImageElement | null>(null)
 
+  const handleOpenAddons = React.useCallback(() => {
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[CartItem] Add-on click", {
+          lineId: line.id,
+          productId: line.productId,
+        })
+      } catch {
+        void 0
+      }
+    }
+    onRequestOpenAddons(line)
+  }, [onRequestOpenAddons, line])
+
   return (
     <li
       className={cn(
@@ -168,7 +182,7 @@ export function CartItem({
         </div>
         <AddonSelector
           line={line}
-          onRequestOpen={onRequestOpenAddons}
+          onRequestOpen={handleOpenAddons}
         />
       </div>
 

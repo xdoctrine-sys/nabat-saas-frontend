@@ -107,6 +107,14 @@ export function AddonModal(props: AddonModalProps) {
   const [loadedPage, setLoadedPage] = React.useState(0)
   const [rawCategories, setRawCategories] = React.useState<LoadedResult["rawCategories"]>([])
 
+  if (typeof console !== "undefined") {
+    try {
+      console.info("[AddonModal] render", { open, lineId: line?.id ?? null })
+    } catch {
+      void 0
+    }
+  }
+
   const cmdInputRef = React.useRef<HTMLInputElement | null>(null)
 
   const backendProductId = React.useMemo<string | null>(() => {
@@ -123,7 +131,20 @@ export function AddonModal(props: AddonModalProps) {
   const selectedCount = selectedProductIds.size
 
   React.useEffect(() => {
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[AddonModal] open watcher", { open, lineId: line?.id ?? null })
+      } catch {
+        void 0
+      }
+    }
     if (!open) return
+    if (!line) return
+    try {
+      console.info("[AddonModal] open", { lineId: line.id, productId: line.productId })
+    } catch {
+      void 0
+    }
     setSearch("")
     setActiveCategory("all")
     setError(null)
@@ -160,7 +181,7 @@ export function AddonModal(props: AddonModalProps) {
     return () => {
       cancelled = true
     }
-  }, [open, backendProductId])
+  }, [open, line?.id, backendProductId, line])
 
   React.useEffect(() => {
     if (!open) return

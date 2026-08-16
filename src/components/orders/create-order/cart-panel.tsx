@@ -53,17 +53,28 @@ export function CartPanel({
   const [cartView, setCartView] = React.useState<CartView>("cart")
   const [discountValue, setDiscountValue] =
     React.useState<DiscountSelectorValue>(emptyDiscountValue())
-  const [selectedAddonLine, setSelectedAddonLine] = React.useState<CartLine | null>(null)
+  const [selectedAddonLineId, setSelectedAddonLineId] = React.useState<string | null>(null)
 
   const items = draft.cart
   const count = cartItemsCount(draft)
   const subtotal = cartSubtotal(draft)
   const hasItems = items.length > 0
 
-  const selectedLineCurrent = React.useMemo<CartLine | null>(() => {
-    if (!selectedAddonLine) return null
-    return draft.cart.find((l) => l.id === selectedAddonLine.id) ?? selectedAddonLine
-  }, [draft.cart, selectedAddonLine])
+  const selectedAddonLine = React.useMemo<CartLine | null>(() => {
+    if (!selectedAddonLineId) return null
+    return draft.cart.find((l) => l.id === selectedAddonLineId) ?? null
+  }, [draft.cart, selectedAddonLineId])
+
+  const openAddonModal = React.useCallback((line: CartLine) => {
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[CartPanel] openAddonModal", { lineId: line.id })
+      } catch {
+        void 0
+      }
+    }
+    setSelectedAddonLineId(line.id)
+  }, [])
 
   const lastSignature = React.useRef<string>(serializeCartSignature(draft))
   React.useEffect(() => {
@@ -212,7 +223,7 @@ export function CartPanel({
                     onRemove={onRemove}
                     onAddAddon={onAddAddon}
                     onRemoveAddon={onRemoveAddon}
-                    onRequestOpenAddons={setSelectedAddonLine}
+                    onRequestOpenAddons={openAddonModal}
                   />
                 ))}
               </ul>
@@ -272,8 +283,8 @@ export function CartPanel({
 
       <AddonModal
         open={selectedAddonLine !== null}
-        line={selectedLineCurrent}
-        onClose={() => setSelectedAddonLine(null)}
+        line={selectedAddonLine}
+        onClose={() => setSelectedAddonLineId(null)}
         onAdd={onAddAddon}
         onRemove={onRemoveAddon}
       />
