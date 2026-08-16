@@ -298,7 +298,7 @@ export function AddonModal(props: AddonModalProps) {
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose() }}>
       <DialogContent
-        className="sm:max-w-lg"
+        className="sm:max-w-lg !z-[85]"
         showCloseButton={false}
       >
         <DialogHeader>
