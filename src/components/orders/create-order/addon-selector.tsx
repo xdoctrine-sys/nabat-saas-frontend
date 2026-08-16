@@ -10,7 +10,7 @@ import type { DemoProduct, ProductCategory } from "@/data/demo-products"
 import { DEMO_PRODUCTS, formatQAR, imageForProduct } from "@/data/demo-products"
 import type { CartLine, CartLineAddon } from "@/lib/order-wizard"
 import { addonFromProduct } from "@/lib/order-wizard"
-import { fetchProductAddons } from "@/services/api/products"
+import { fetchProductAddons, textFromLocalized } from "@/services/api/products"
 import { USE_BACKEND_API } from "@/services/api/client"
 
 const suggestionsFor = (cat: ProductCategory): ProductCategory[] => {
@@ -23,6 +23,9 @@ const suggestionsFor = (cat: ProductCategory): ProductCategory[] => {
       return []
   }
 }
+
+const safeText = (v: unknown, fallback: string = ""): string =>
+  textFromLocalized(v, fallback)
 
 export interface AddonSelectorProps {
   line: CartLine
@@ -64,14 +67,20 @@ export function AddonSelector({
     fetchProductAddons(productBackendId, { page: 1, page_size: 50 })
       .then((addons) => {
         if (cancelled) return
-        const converted: DemoProduct[] = addons.map((a) => ({
-          id: a.productId,
-          name: a.productName,
-          category: "pot",
-          price: a.price,
-          imagePrompt: a.imagePrompt,
-          backendCategory: null,
-        }))
+        const converted: DemoProduct[] = addons.map((a) => {
+          const safeName = safeText(a.productName, "Unnamed add-on") || "Unnamed add-on"
+          if (safeName === "Unnamed add-on") {
+            console.warn("[AddonSelector] invalid addon skipped", a)
+          }
+          return {
+            id: String(a.productId || "").trim() || `addon-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: safeName,
+            category: "pot",
+            price: Number(a.price) && Number.isFinite(Number(a.price)) ? Number(a.price) : 0,
+            imagePrompt: String(a.imagePrompt || ""),
+            backendCategory: null,
+          }
+        })
         setRemoteAddons(converted)
       })
       .catch((e) => {
@@ -100,7 +109,10 @@ export function AddonSelector({
   const list: DemoProduct[] = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return rawList
-    return rawList.filter((p) => p.name.toLowerCase().includes(q))
+    return rawList.filter((p) => {
+      const nameLower = safeText(p.name, "").toLowerCase()
+      return nameLower.includes(q)
+    })
   }, [rawList, query])
 
   const isProductAlreadyAdded = (id: string): boolean =>
@@ -161,7 +173,7 @@ export function AddonSelector({
                 Add add-ons
               </div>
               <div className="text-[11px] text-muted-foreground">
-                {line.product.name}
+                {safeText(line.product.name, "Product")}
               </div>
             </div>
             <div className="relative w-full max-w-[180px]">
@@ -218,7 +230,7 @@ export function AddonSelector({
                       <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
                         <img
                           src={imageForProduct(p)}
-                          alt={p.name}
+                          alt={safeText(p.name, "Add-on")}
                           className="h-full w-full object-cover"
                           onError={(e) => {
                             ;(e.currentTarget as HTMLImageElement).style.display =
@@ -228,7 +240,7 @@ export function AddonSelector({
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="truncate text-xs font-medium text-foreground">
-                          {p.name}
+                          {safeText(p.name, "Unnamed add-on")}
                         </div>
                         <div className="text-[11px] text-muted-foreground">
                           {formatQAR(p.price)}

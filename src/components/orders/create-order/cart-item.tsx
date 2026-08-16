@@ -6,6 +6,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatQAR, imageForProduct } from "@/data/demo-products"
+import { textFromLocalized as safeText } from "@/services/api/products"
 import type { CartLineAddon } from "@/lib/order-wizard"
 import type { CartLine } from "@/lib/order-wizard"
 import { lineTotalPrice, lineUnitPrice } from "@/lib/order-wizard"
@@ -47,7 +48,7 @@ export function CartItem({
           <img
             ref={imgRef}
             src={imageForProduct(line.product)}
-            alt={line.product.name}
+            alt={safeText(line.product.name, "Product")}
             className="h-full w-full object-cover"
             onError={() => {
               if (imgRef.current) imgRef.current.style.display = "none"
@@ -58,7 +59,7 @@ export function CartItem({
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-col gap-0.5">
               <h4 className="truncate text-sm font-medium text-foreground">
-                {line.product.name}
+                {safeText(line.product.name, "Unnamed product")}
               </h4>
               <div className="text-xs text-muted-foreground">
                 {formatQAR(line.product.price)}
@@ -72,7 +73,8 @@ export function CartItem({
               </div>
               {line.addons.map((addon) => {
                 const qty = Math.max(1, addon.quantity || 1)
-                const linePrice = addon.price * qty
+                const linePrice = Number(addon.price) * qty
+                const name = safeText(addon.productName, "Unnamed add-on")
                 return (
                   <div
                     key={addon.productId}
@@ -81,7 +83,7 @@ export function CartItem({
                     <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
                       <img
                         src={imageForProduct(addon)}
-                        alt={addon.productName}
+                        alt={name}
                         className="h-full w-full object-cover"
                         onError={(e) => {
                           ;(e.currentTarget as HTMLImageElement).style.display =
@@ -93,7 +95,7 @@ export function CartItem({
                       <div className="flex items-center gap-1 text-xs">
                         <span className="text-primary">+</span>
                         <span className="truncate text-foreground">
-                          {addon.productName}
+                          {name}
                         </span>
                         {qty > 1 ? (
                           <span className="text-[11px] text-muted-foreground">

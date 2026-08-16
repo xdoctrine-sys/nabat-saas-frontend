@@ -25,6 +25,7 @@ import type {
   ApiOrderSummary,
   ApiTimelineEventRaw,
 } from "./types"
+import { textFromLocalized as safeText } from "./products"
 
 const BACKEND_TO_FRONTEND_STATUS: Record<ApiOrderStatus | string, OrderStatus> = {
   new_order: "New",
@@ -86,7 +87,7 @@ function parseCustomerString(
     if (typeof v === "object") {
       const obj = v as Record<string, unknown>
       return {
-        name: String(obj.name ?? obj.customerName ?? obj.customer_name ?? ""),
+        name: safeText(obj.name ?? obj.customerName ?? obj.customer_name ?? ""),
         phone: String(obj.phone ?? obj.mobile ?? obj.customerPhone ?? obj.customer_phone ?? ""),
         email: (obj.email as string | null) ?? null,
       }
@@ -96,14 +97,14 @@ function parseCustomerString(
   const obj = fromField(tryParseJson<unknown>(raw.customer ?? null, null))
   if (obj) {
     return {
-      name: obj.name || raw.customerName || raw.customer_name || "",
+      name: obj.name || safeText(raw.customerName || raw.customer_name || "", "Customer"),
       phone:
         obj.phone || raw.customerPhone || raw.customer_phone || raw.mobileNumber || raw.mobile_number || "",
       email: obj.email || raw.email || null,
     }
   }
   return {
-    name: raw.customerName || raw.customer_name || (typeof raw.customer === "string" ? raw.customer : "") || "Customer",
+    name: safeText(raw.customerName || raw.customer_name || (typeof raw.customer === "string" ? raw.customer : "") || "Customer", "Customer"),
     phone:
       raw.customerPhone || raw.customer_phone || raw.mobileNumber || raw.mobile_number || "",
     email: raw.email || null,
@@ -161,7 +162,10 @@ function parseLines(
       const it = entry as ApiOrderItemRaw
       const productId = String(it.productId ?? it.product_id ?? `item-${idx}`)
       const productName =
-        String(it.productName ?? it.product_name ?? `Item ${idx + 1}`)
+        safeText(
+          it.productName ?? it.product_name ?? it.name ?? it.name_en ?? it.name_ar ?? null,
+          `Item ${idx + 1}`
+        )
       const unitPrice = toNumber(it.unitPrice ?? it.unit_price ?? it.price, 0)
       const quantity = toNumber(it.quantity ?? it.qty, 1)
       const addonsRaw: unknown[] = tryParseJson<unknown[]>(
@@ -171,10 +175,17 @@ function parseLines(
       const addons = Array.isArray(addonsRaw)
         ? addonsRaw.map((aRaw, aidx) => {
             const a = aRaw as ApiOrderAddonRaw
+            const aName = safeText(
+              a.productName ?? a.product_name ?? a.name ?? a.name_en ?? a.name_ar ?? null,
+              `Add-on ${aidx + 1}`
+            )
+            if (aName === `Add-on ${aidx + 1}` && a) {
+              console.warn("[OrderDetail] invalid addon (localized missing)", a)
+            }
             return {
               id: String(a.id ?? `addon-${idx}-${aidx}`),
               productId: String(a.productId ?? a.product_id ?? `addon-product-${aidx}`),
-              productName: String(a.productName ?? a.product_name ?? `Add-on ${aidx + 1}`),
+              productName: aName,
               price: toNumber(a.price ?? a.unit_price, 0),
               quantity: toNumber(a.quantity ?? 1, 1),
             }

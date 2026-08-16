@@ -11,6 +11,69 @@ import {
 } from "./client"
 import type { ApiProductAddon, ApiStaffProduct } from "./types"
 
+export function textFromLocalized(
+  value: unknown,
+  fallback: string = "Unnamed"
+): string {
+  if (value == null) return fallback
+  if (typeof value === "string") {
+    const s = value.trim()
+    return s ? s : fallback
+  }
+  if (typeof value !== "object") {
+    const s = String(value).trim()
+    return s ? s : fallback
+  }
+  const o = value as Record<string, unknown>
+  if (typeof window !== "undefined" && navigator.language?.startsWith("ar")) {
+    const ar =
+      o.name_ar ?? o.ar ?? o.nameAr ?? o.ar_name ?? o["الاسم"] ?? o.label_ar
+    if (ar != null && typeof ar === "string" && ar.trim()) return ar.trim()
+  }
+  const candidatesEn = [
+    o.name_en,
+    o.en,
+    o.nameEn,
+    o.en_name,
+    o.name,
+    o.label,
+    o.label_en,
+    o.title_en,
+    o.title,
+    o.slug,
+  ]
+  for (const c of candidatesEn) {
+    if (c == null) continue
+    if (typeof c !== "string") continue
+    const s = c.trim()
+    if (s) return s
+  }
+  const candidatesAr = [
+    o.name_ar,
+    o.ar,
+    o.nameAr,
+    o.ar_name,
+    o.label_ar,
+    o.title_ar,
+  ]
+  for (const c of candidatesAr) {
+    if (c == null) continue
+    if (typeof c !== "string") continue
+    const s = c.trim()
+    if (s) return s
+  }
+  const anyStr = Object.values(o).find(
+    (v): v is string => typeof v === "string" && !!v.trim()
+  )
+  return anyStr ? anyStr.trim() : fallback
+}
+
+function pickAddonOrProductName(p: ApiStaffProduct | ApiProductAddon | Record<string, unknown>, fallbackPrefix: string = "Item"): string {
+  const any = p as any
+  const fallback = `${fallbackPrefix} ${any.id ?? ""}`.trim()
+  return textFromLocalized(any.name ?? any.name_en ?? any.name_ar ?? any.product_name ?? any.productName, fallback)
+}
+
 export interface BackendFetchError {
   message: string
   status?: number
@@ -26,10 +89,7 @@ export interface BackendProductsResult {
 }
 
 function pickProductName(p: ApiStaffProduct): string {
-  if (typeof window !== "undefined" && navigator.language?.startsWith("ar")) {
-    return p.name_ar ?? p.name_en ?? p.name ?? `Product ${p.id}`
-  }
-  return p.name_en ?? p.name ?? p.name_ar ?? `Product ${p.id}`
+  return pickAddonOrProductName(p, "Product")
 }
 
 function pickImageUrl(p: ApiStaffProduct | ApiProductAddon | Record<string, unknown>): string {
@@ -57,9 +117,9 @@ function pickImageUrl(p: ApiStaffProduct | ApiProductAddon | Record<string, unkn
   return ""
 }
 
-function pickProductPrice(p: ApiStaffProduct): number {
+function pickProductPrice(p: ApiStaffProduct | ApiProductAddon | Record<string, unknown>): number {
   const any = p as any
-  const tryList: unknown[] = [any.sale_price, any.price, any.final_price, any.unit_price]
+  const tryList: unknown[] = [any.sale_price, any.price, any.final_price, any.unit_price, any.unitPrice]
   for (const v of tryList) {
     if (v == null || v === "") continue
     const n = Number(v)
@@ -78,6 +138,8 @@ function extractRawCategoryValue(p: ApiStaffProduct): { key: string; label: stri
     any.type,
   ]
   if (typeof any.category === "object" && any.category !== null) {
+    const catLocalized = textFromLocalized(any.category, "")
+    if (catLocalized) candidates.push(catLocalized)
     candidates.push(
       any.category.name,
       any.category.label,
@@ -85,7 +147,7 @@ function extractRawCategoryValue(p: ApiStaffProduct): { key: string; label: stri
       any.category.name_en,
       any.category.name_ar,
       any.category.slug,
-      any.category.id && String(any.category.id)
+      any.category.id != null ? String(any.category.id) : null
     )
   } else if (typeof any.category === "string" && any.category.trim()) {
     candidates.push(any.category)
@@ -151,14 +213,21 @@ export function mapApiProductToProductOption(api: ApiStaffProduct): DemoProduct 
 }
 
 export function mapApiAddonToCartLineAddon(api: ApiProductAddon): CartLineAddon {
-  const productLike: DemoProduct = {
-    id: `addon-api-${api.id}`,
-    name: api.name,
-    category: "pot",
-    price: Number(api.price) || 0,
-    imagePrompt: pickImageUrl(api),
+  const id = String((api as any).id ?? "")
+  const safeName = pickAddonOrProductName(api, "Add-on")
+  const safePrice = pickProductPrice(api)
+  const imageSource = pickImageUrl(api)
+  if (!id || !safeName) {
+    console.warn("[AddonSelector] invalid addon skipped", api)
   }
-  return addonFromProduct(productLike)
+  const productLike: DemoProduct = {
+    id: id ? `addon-api-${id}` : `addon-local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: safeName,
+    category: "pot",
+    price: safePrice,
+    imagePrompt: imageSource,
+  }
+  return addonFromProduct(productLike, 1)
 }
 
 const PRODUCT_CATEGORIES_FROM_DEMO: BackendProductsResult["rawCategories"] = [
