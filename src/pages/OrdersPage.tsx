@@ -23,6 +23,11 @@ function OrdersWorkspaceContent() {
   } = workspace
 
   React.useEffect(() => {
+    try {
+      console.info("[OrdersRouteEffect]", { orderIdFromUrl: orderId, selectedOrderId })
+    } catch {
+      void 0
+    }
     if (!orderId) return
     if (selectedOrderId === orderId) return
     selectOrderById(orderId, false)

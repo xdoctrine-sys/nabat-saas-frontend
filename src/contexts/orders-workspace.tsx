@@ -355,6 +355,11 @@ export function OrdersWorkspaceProvider({
   React.useEffect(() => {
     if (!USE_BACKEND_API) return
     if (!selectedOrderId) return
+    try {
+      console.info("[WorkspaceLoadDetail.Effect]", selectedOrderId)
+    } catch {
+      void 0
+    }
     loadDetail(selectedOrderId, false)
   }, [selectedOrderId, loadDetail])
 
@@ -437,7 +442,15 @@ export function OrdersWorkspaceProvider({
   const selectOrder = React.useCallback(
     (orderOrId: DemoOrder | string) => {
       const id = typeof orderOrId === "string" ? orderOrId : orderOrId.id
-      setSelectedOrderId(id)
+      try {
+        console.info("[WorkspaceSelect]", id)
+      } catch {
+        void 0
+      }
+      setSelectedOrderId((prev) => {
+        if (prev === id) return prev
+        return id
+      })
       ensure(id)
     },
     [ensure]
@@ -445,10 +458,26 @@ export function OrdersWorkspaceProvider({
 
   const selectOrderById = React.useCallback(
     (id: string, forceRefresh = false) => {
-      setSelectedOrderId(id)
+      try {
+        console.info("[WorkspaceSelectById]", id, { forceRefresh })
+      } catch {
+        void 0
+      }
+      let actuallyChanged = false
+      setSelectedOrderId((prev) => {
+        if (prev === id) return prev
+        actuallyChanged = true
+        return id
+      })
       ensure(id)
-      if (forceRefresh) loadDetail(id, true)
-      else loadDetail(id, false)
+      if (forceRefresh) {
+        try {
+          console.info("[WorkspaceLoadDetail]", id, { forceRefresh: true, actuallyChanged })
+        } catch {
+          void 0
+        }
+        loadDetail(id, true)
+      }
     },
     [ensure, loadDetail]
   )

@@ -188,15 +188,21 @@ export function RecentOrders({
     }
   }, [reloadNonce, loadOrders])
 
+  const orderIdFromUrlRef = React.useRef<string | null | undefined>(null)
   React.useEffect(() => {
+    orderIdFromUrlRef.current = orderIdFromUrl
     if (!orderIdFromUrl || !workspace) return
+    try {
+      console.info("[RecentOrdersRouteEffect]", { orderIdFromUrl })
+    } catch {
+      void 0
+    }
     const exists = orders.some((o) => String(o.id) === String(orderIdFromUrl))
     if (!exists) {
       workspace.ensurePlaceholder(orderIdFromUrl)
     }
     setSelectedId(orderIdFromUrl)
-    workspace.selectOrderById(orderIdFromUrl, true)
-  }, [orderIdFromUrl, orders, workspace])
+  }, [orderIdFromUrl, workspace])
 
   const retryLoadOrders = React.useCallback(() => {
     setReloadNonce((n) => (n + 1) & 0xffff)
@@ -285,7 +291,11 @@ export function RecentOrders({
   const handleSelect = (order: DemoOrder) => {
     setSelectedId(order.id)
     onSelectOrder?.(order)
-    workspace?.selectOrder(order)
+    try {
+      console.info("[RecentOrdersNavigate]", order.id)
+    } catch {
+      void 0
+    }
     try {
       navigate(`/orders/${encodeURIComponent(String(order.id))}`, { replace: false })
     } catch {
@@ -451,6 +461,11 @@ export function RecentOrders({
                 if (targetId) {
                   try {
                     setSelectedId(targetId)
+                  } catch {
+                    void 0
+                  }
+                  try {
+                    console.info("[WorkspaceLoadDetail] after create force", targetId)
                   } catch {
                     void 0
                   }
