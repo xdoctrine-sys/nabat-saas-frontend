@@ -627,6 +627,18 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
   const totalDiscount = Number(input.discountAmount ?? 0) || 0
   const deliveryFee = Number(input.deliveryFee ?? 0) || 0
 
+  const rawPayment = input.paymentMethod ? String(input.paymentMethod).trim().toLowerCase() : ""
+  const payment_method: string = (() => {
+    if (!rawPayment) return "cash"
+    if (rawPayment === "cash_on_delivery" || rawPayment.startsWith("cash") || rawPayment === "cod") {
+      return "cash"
+    }
+    if (rawPayment === "card" || rawPayment === "card_online" || rawPayment === "online" || rawPayment === "prepaid") {
+      return "card"
+    }
+    return rawPayment
+  })()
+
   const payload: ApiCreateOrderRequest = {
     customer: {
       name: String(input.customerName ?? "").trim(),
@@ -635,7 +647,7 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
       notes: "",
     },
     items,
-    payment_method: input.paymentMethod ? String(input.paymentMethod).trim() : "cash",
+    payment_method,
     payment_status: input.paymentStatus ? String(input.paymentStatus).trim() : "unpaid",
     delivery_fee: deliveryFee,
     discount: totalDiscount,
