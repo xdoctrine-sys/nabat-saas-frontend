@@ -3,6 +3,8 @@ import { PosView } from "./step-products"
 import { CreateOrderHeader } from "./wizard-header"
 import type { OrderDraft } from "@/lib/order-wizard"
 import { emptyOrderDraft } from "@/lib/order-wizard"
+import type { CreatedOrder } from "@/services/demo-orders-create"
+import type { CreateOrderBackendResult } from "@/services/api/orders"
 import {
   DEFAULT_PRODUCT_GRID_COLS,
   useProductGridColumns,
@@ -11,7 +13,10 @@ import {
 
 export interface CreateOrderWizardProps {
   onClose: () => void
-  onOrderCreated?: (order: import("@/services/demo-orders-create").CreatedOrder) => void
+  onOrderCreated?: (
+    order: CreatedOrder,
+    backend?: CreateOrderBackendResult
+  ) => void
 }
 
 export function CreateOrderWizard({ onClose, onOrderCreated }: CreateOrderWizardProps) {

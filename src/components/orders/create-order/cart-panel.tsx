@@ -17,6 +17,7 @@ import {
 } from "./discount-selector"
 import { CheckoutPanel } from "./checkout-panel"
 import type { CreatedOrder } from "@/services/demo-orders-create"
+import type { CreateOrderBackendResult } from "@/services/api/orders"
 
 export interface CartPanelProps {
   draft: OrderDraft
@@ -25,7 +26,7 @@ export interface CartPanelProps {
   ) => void
   className?: string
   onClose?: () => void
-  onOrderCreated?: (order: CreatedOrder) => void
+  onOrderCreated?: (order: CreatedOrder, backend?: CreateOrderBackendResult) => void
 }
 
 type CartView = "cart" | "checkout"

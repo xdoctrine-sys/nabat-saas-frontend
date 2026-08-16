@@ -45,6 +45,18 @@ function App() {
             }
           />
           <Route
+            path="/orders/:orderId"
+            element={
+              <ProtectedRoute>
+                <OrdersWorkspaceProvider>
+                  <AppLayout>
+                    <OrdersPage />
+                  </AppLayout>
+                </OrdersWorkspaceProvider>
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/delivery"
             element={
               <ProtectedRoute>

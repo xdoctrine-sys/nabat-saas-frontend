@@ -23,6 +23,8 @@ interface OrdersWorkspaceContextValue {
   orders: Map<string, OrderDetailState>
   selectedOrderId: string | null
   selectOrder: (orderOrId: DemoOrder | string) => void
+  selectOrderById: (id: string, forceRefresh?: boolean) => void
+  ensurePlaceholder: (id: string) => void
   clearSelection: () => void
   updateOrder: (
     id: string,
@@ -147,18 +149,76 @@ export function OrdersWorkspaceProvider({
     const hit = current.get(id)
     if (hit) return hit
     const base = defaultDemoOrders.find((o) => o.id === id)
-    if (!base) throw new Error(`Unknown order id ${id}`)
-    const detail = buildDemoOrderDetail(base)
-    const activity = buildDemoOrderActivity(detail)
-    const state: OrderDetailState = { detail, activity, loading: false, error: null }
+    if (base) {
+      const detail = buildDemoOrderDetail(base)
+      const activity = buildDemoOrderActivity(detail)
+      const state: OrderDetailState = { detail, activity, loading: false, error: null }
+      setOrders((prev) => {
+        if (prev.has(id)) return prev
+        const next = new Map(prev)
+        next.set(id, state)
+        return next
+      })
+      return state
+    }
+    const placeholderDetail: DemoOrderDetail = {
+      id,
+      orderNumber: `#${id}`,
+      createdAt: new Date(),
+      status: "pending",
+      paymentStatus: "unpaid",
+      paymentMethod: "cash_on_delivery",
+      source: "saas",
+      customerName: "",
+      customerPhone: "",
+      customerEmail: "",
+      address: { zone: null, street: null, buildingNumber: null, location: null },
+      subtotal: 0,
+      deliveryFee: 0,
+      discount: 0,
+      taxes: 0,
+      total: 0,
+      lines: [],
+      tags: [],
+      fulfillment: {
+        status: "unassigned",
+        assignedTo: null,
+        etaMinutes: null,
+        startedAt: null,
+        completedAt: null,
+        failedAt: null,
+        reason: null,
+      },
+      delivery: {
+        status: "pending",
+        driver: null,
+        vehicle: null,
+        pickupAt: null,
+        deliveredAt: null,
+        proofPhotos: [],
+        notes: [],
+        reschedule: null,
+      },
+      orderNotes: [],
+    }
+    const placeholderState: OrderDetailState = {
+      detail: placeholderDetail,
+      activity: [],
+      loading: true,
+      error: null,
+    }
     setOrders((prev) => {
       if (prev.has(id)) return prev
       const next = new Map(prev)
-      next.set(id, state)
+      next.set(id, placeholderState)
       return next
     })
-    return state
+    return placeholderState
   }, [])
+
+  const ensurePlaceholder = React.useCallback((id: string) => {
+    ensure(id)
+  }, [ensure])
 
   const selectOrder = React.useCallback(
     (orderOrId: DemoOrder | string) => {
@@ -167,6 +227,16 @@ export function OrdersWorkspaceProvider({
       ensure(id)
     },
     [ensure]
+  )
+
+  const selectOrderById = React.useCallback(
+    (id: string, forceRefresh = false) => {
+      setSelectedOrderId(id)
+      ensure(id)
+      if (forceRefresh) loadDetail(id, true)
+      else loadDetail(id, false)
+    },
+    [ensure, loadDetail]
   )
 
   const clearSelection = React.useCallback(() => {
@@ -254,6 +324,8 @@ export function OrdersWorkspaceProvider({
     orders,
     selectedOrderId,
     selectOrder,
+    selectOrderById,
+    ensurePlaceholder,
     clearSelection,
     updateOrder,
     pushActivity,

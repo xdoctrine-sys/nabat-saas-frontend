@@ -5,13 +5,38 @@ import type { DemoOrderDetail } from "@/data/demo-order-details"
 import type { OrderActivityEvent } from "@/data/demo-order-details"
 import * as React from "react"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AlertTriangle, Loader2, RefreshCcw } from "lucide-react"
+import { AlertTriangle, Loader2, RefreshCcw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { useParams, Link } from "react-router-dom"
 
 function OrdersWorkspaceContent() {
   const workspace = useOrdersWorkspace()
-  const { orders, selectedOrderId, updateOrder, pushActivity, retryLoad } = workspace
-  const selected = selectedOrderId ? orders.get(selectedOrderId) ?? null : null
+  const { orderId } = useParams<{ orderId?: string }>()
+  const { orders, selectedOrderId, updateOrder, pushActivity, retryLoad, clearSelection } = workspace
+  const effectiveSelectedId = selectedOrderId ?? orderId ?? null
+  const selected = effectiveSelectedId ? orders.get(effectiveSelectedId) ?? null : null
+
+  const shouldShowNotFound = React.useMemo(() => {
+    if (!effectiveSelectedId) return false
+    if (!selected) return true
+    if (selected.error) {
+      const msg = (selected.error ?? "").toLowerCase()
+      return msg.includes("not found") || msg.includes("404") || msg.includes("does not exist")
+    }
+    return false
+  }, [effectiveSelectedId, selected])
+
+  if (!effectiveSelectedId) {
+    return (
+      <div className="h-full min-h-0 w-full">
+        <HomePage compact />
+      </div>
+    )
+  }
+
+  if (shouldShowNotFound) {
+    return <OrderNotFoundPanel orderId={effectiveSelectedId} onBack={clearSelection} />
+  }
 
   if (!selected) {
     return (
@@ -25,7 +50,7 @@ function OrdersWorkspaceContent() {
   const errorMsg = selected.error ?? null
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col">
+    <div className="relative flex h-full min-h-0 w-full flex-col">
       {isLoading && (
         <div className="pointer-events-none absolute inset-0 z-20 bg-background/40 backdrop-blur-[1px] flex items-start justify-center pt-6">
           <div className="flex items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
@@ -48,6 +73,41 @@ function OrdersWorkspaceContent() {
           onPushActivity={(evt) => pushActivity(selected.detail.id, evt)}
         />
       )}
+    </div>
+  )
+}
+
+function OrderNotFoundPanel({
+  orderId,
+  onBack,
+}: {
+  orderId: string
+  onBack: () => void
+}) {
+  return (
+    <div className="flex h-full min-h-0 w-full items-center justify-center p-6">
+      <div className="w-full max-w-lg rounded-xl border bg-card p-8 text-card-foreground shadow-sm">
+        <div className="flex items-start gap-4">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <Search className="h-5 w-5" />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="text-base font-semibold">Order not found</div>
+            <div className="text-xs text-muted-foreground break-words">
+              We couldn&apos;t find order <span className="font-mono">{orderId}</span>. It may
+              have been deleted, or the link is incorrect.
+            </div>
+          </div>
+        </div>
+        <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={onBack}>
+            Back to orders
+          </Button>
+          <Button type="button" size="sm" asChild>
+            <Link to="/orders">Open all orders</Link>
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

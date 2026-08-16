@@ -177,6 +177,41 @@ export interface ApiOrderDetailRaw {
   notes?: unknown[]
 }
 
+export interface ApiCreateOrderItem {
+  product_id: number | string
+  quantity: number
+  unit_price?: string | number
+  addons?: Array<{
+    product_id: number | string
+    quantity?: number
+    unit_price?: string | number
+  }>
+}
+
+export interface ApiCreateOrderAddress {
+  zone?: string | null
+  street?: string | null
+  building_number?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  location_label?: string | null
+}
+
+export interface ApiCreateOrderRequest {
+  customer_name: string
+  customer_phone: string
+  customer_email?: string | null
+  address?: ApiCreateOrderAddress
+  items: ApiCreateOrderItem[]
+  payment_method?: string | null
+  payment_status?: string | null
+  delivery_fee?: string | number | null
+  discount_amount?: string | number | null
+  discount_percentage?: string | number | null
+  notes?: string | null
+  source?: string
+}
+
 export interface ApiStaffProduct {
   id: number
   name_ar: string | null

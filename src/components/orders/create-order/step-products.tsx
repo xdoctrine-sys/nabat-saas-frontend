@@ -11,9 +11,11 @@ import {
   SheetContent,
 } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
-import { ShoppingCart } from "lucide-react"
+import { AlertTriangle, Loader2, RefreshCw, ShoppingCart } from "lucide-react"
 import { fetchProducts } from "@/services/api/products"
 import { USE_BACKEND_API } from "@/services/api/client"
+import type { CreatedOrder } from "@/services/demo-orders-create"
+import type { CreateOrderBackendResult } from "@/services/api/orders"
 
 export interface PosViewProps {
   draft: OrderDraft
@@ -23,11 +25,21 @@ export interface PosViewProps {
   onQueryChange?: (v: string) => void
   gridColumns?: ProductGridColumns
   onGridColumnsChange?: (cols: ProductGridColumns) => void
-  onOrderCreated?: (order: import("@/services/demo-orders-create").CreatedOrder) => void
+  onOrderCreated?: (order: CreatedOrder, backend?: CreateOrderBackendResult) => void
 }
 
 const uid = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+const PRODUCTS_PAGE_SIZE = 50
+
+function hasStoredToken(): boolean {
+  try {
+    return !!window?.localStorage?.getItem("NABAT_SAAS_TOKEN")?.trim()
+  } catch {
+    return false
+  }
+}
 
 export function PosView({
   draft,
@@ -41,26 +53,39 @@ export function PosView({
 }: PosViewProps) {
   const [category, setCategory] = React.useState<"all" | ProductCategory>("all")
   const [drawerOpen, setDrawerOpen] = React.useState(false)
-  const [productsList, setProductsList] = React.useState<DemoProduct[]>(DEMO_PRODUCTS)
+  const [productsList, setProductsList] = React.useState<DemoProduct[]>([])
   const [productsLoading, setProductsLoading] = React.useState<boolean>(USE_BACKEND_API)
+  const [productsError, setProductsError] = React.useState<string | null>(null)
+  const [productsLoadNonce, setProductsLoadNonce] = React.useState(0)
 
   React.useEffect(() => {
     if (!USE_BACKEND_API) {
-      setProductsList(DEMO_PRODUCTS)
+      setProductsList(DEMO_PRODUCTS.slice())
+      setProductsLoading(false)
+      setProductsError(null)
+      return
+    }
+    if (!hasStoredToken()) {
+      setProductsList(DEMO_PRODUCTS.slice())
+      setProductsError("Login required to load products from the backend.")
       setProductsLoading(false)
       return
     }
     let cancelled = false
     setProductsLoading(true)
+    setProductsError(null)
     ;(async () => {
       try {
-        const list = await fetchProducts({ page: 1, page_size: 200 })
+        const list = await fetchProducts({ page: 1, page_size: PRODUCTS_PAGE_SIZE })
         if (cancelled) return
-        setProductsList(Array.isArray(list) && list.length > 0 ? list : DEMO_PRODUCTS)
-      } catch (_err) {
+        const final = Array.isArray(list) && list.length > 0 ? list : DEMO_PRODUCTS.slice()
+        setProductsList(final)
+        setProductsError(null)
+      } catch (err) {
         if (cancelled) return
-        setProductsList(DEMO_PRODUCTS)
-        void _err
+        const msg = err instanceof Error ? err.message : String(err)
+        setProductsError(msg)
+        setProductsList(DEMO_PRODUCTS.slice())
       } finally {
         if (!cancelled) setProductsLoading(false)
       }
@@ -68,6 +93,10 @@ export function PosView({
     return () => {
       cancelled = true
     }
+  }, [productsLoadNonce])
+
+  const retryLoadProducts = React.useCallback(() => {
+    setProductsLoadNonce((n) => n + 1)
   }, [])
 
   const cartCount = cartItemsCount(draft)
@@ -102,7 +131,26 @@ export function PosView({
 
   return (
     <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background xl:flex-row">
-      <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
+      <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+        {productsError && !productsLoading ? (
+          <div className="flex items-center gap-3 border-b px-4 py-3 bg-amber-500/10">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+            <div className="flex-1 text-xs text-amber-800 dark:text-amber-200 min-w-0 truncate">
+              Unable to load products: <span className="font-medium">{productsError}</span>
+              <span className="text-amber-700/80 dark:text-amber-200/80"> — Showing demo catalogue.</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={retryLoadProducts}
+              className="h-7 gap-1 text-xs shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </Button>
+          </div>
+        ) : null}
         <SharedProductGrid
           query={query}
           onQueryChange={onQueryChange}
@@ -123,6 +171,7 @@ export function PosView({
           onAdd={addProduct}
           showSearch={false}
           showColumnControl={false}
+          className="flex-1 min-h-0"
         />
       </div>
 

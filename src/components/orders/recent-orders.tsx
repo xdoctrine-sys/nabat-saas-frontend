@@ -1,5 +1,6 @@
 import * as React from "react"
-import { Plus } from "lucide-react"
+import { AlertTriangle, Plus, RefreshCcw } from "lucide-react"
+import { useNavigate, useParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -16,6 +17,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { useToast } from "@/hooks/use-toast"
 import {
   DATE_RANGES,
   demoOrders as defaultDemoOrders,
@@ -26,6 +28,7 @@ import { OrderListItem } from "@/components/orders/order-list-item"
 import { CreateOrderWizard } from "@/components/orders/create-order/create-order-wizard"
 import { OrderSuccessDialog } from "@/components/orders/create-order/order-success-dialog"
 import type { CreatedOrder } from "@/services/demo-orders-create"
+import type { CreateOrderBackendResult } from "@/services/api/orders"
 import {
   generateInvoicePdf,
   printInvoicePdf,
@@ -86,11 +89,14 @@ export function RecentOrders({
   onSelectOrder?: (order: DemoOrder) => void
 }) {
   const workspace = React.useContext(OrdersWorkspaceContext)
+  const toast = useToast()
+  const navigate = useNavigate()
+  const { orderId: orderIdFromUrl } = useParams<{ orderId?: string }>()
   const today = React.useMemo(() => new Date(), [])
   const [query, setQuery] = React.useState("")
   const [dateRange, setDateRange] = React.useState<DateRange>("all")
   const [status, setStatus] = React.useState<"all" | OrderStatus>("all")
-  const [selectedIdInner, setSelectedId] = React.useState<string | null>(null)
+  const [selectedIdInner, setSelectedId] = React.useState<string | null>(orderIdFromUrl ?? null)
   const selectedId = selectedIdIn ?? workspace?.selectedOrderId ?? selectedIdInner
   const [openCreate, setOpenCreate] = React.useState(false)
   const [successOpen, setSuccessOpen] = React.useState(false)
@@ -102,33 +108,65 @@ export function RecentOrders({
   const [orders, setOrders] = React.useState<DemoOrder[]>(defaultDemoOrders)
   const [ordersLoading, setOrdersLoading] = React.useState<boolean>(USE_BACKEND_API)
   const [ordersError, setOrdersError] = React.useState<string | null>(null)
+  const [reloadNonce, setReloadNonce] = React.useState<number>(0)
+  const createOrderPendingRef = React.useRef(false)
 
-  React.useEffect(() => {
+  const loadOrders = React.useCallback(async (opts?: { signal?: AbortSignal; notifyErr?: boolean }) => {
     if (!USE_BACKEND_API) {
       setOrders(defaultDemoOrders)
       setOrdersLoading(false)
+      setOrdersError(null)
       return
     }
-    let cancelled = false
     setOrdersLoading(true)
-    ;(async () => {
-      try {
-        const list = await fetchOrdersList({ page: 1, page_size: 50 })
-        if (cancelled) return
-        setOrders(Array.isArray(list) && list.length > 0 ? list : defaultDemoOrders)
-        setOrdersError(null)
-      } catch (err) {
-        if (cancelled) return
-        const msg = err instanceof Error ? err.message : String(err)
+    try {
+      const list = await fetchOrdersList({ page: 1, page_size: 50 }, opts?.signal)
+      setOrders(Array.isArray(list) && list.length > 0 ? list : defaultDemoOrders)
+      setOrdersError(null)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const aborted = (err as any)?.name === "AbortError" || opts?.signal?.aborted
+      if (!aborted) {
         setOrdersError(msg)
         setOrders(defaultDemoOrders)
-      } finally {
-        if (!cancelled) setOrdersLoading(false)
+        if (opts?.notifyErr) {
+          try {
+            toast.toast({
+              variant: "destructive",
+              title: "Unable to load orders",
+              description: msg,
+            })
+          } catch {
+            void 0
+          }
+        }
       }
-    })()
-    return () => {
-      cancelled = true
+    } finally {
+      setOrdersLoading(false)
     }
+  }, [toast])
+
+  React.useEffect(() => {
+    let controller: AbortController | null = new AbortController()
+    void loadOrders({ signal: controller.signal })
+    return () => {
+      controller?.abort()
+      controller = null
+    }
+  }, [reloadNonce, loadOrders])
+
+  React.useEffect(() => {
+    if (!orderIdFromUrl || !workspace) return
+    const exists = orders.some((o) => String(o.id) === String(orderIdFromUrl))
+    if (!exists) {
+      workspace.ensurePlaceholder(orderIdFromUrl)
+    }
+    setSelectedId(orderIdFromUrl)
+    workspace.selectOrderById(orderIdFromUrl, true)
+  }, [orderIdFromUrl, orders, workspace])
+
+  const retryLoadOrders = React.useCallback(() => {
+    setReloadNonce((n) => (n + 1) & 0xffff)
   }, [])
 
   const getOrGenerateInvoice = React.useCallback(
@@ -215,6 +253,11 @@ export function RecentOrders({
     setSelectedId(order.id)
     onSelectOrder?.(order)
     workspace?.selectOrder(order)
+    try {
+      navigate(`/orders/${encodeURIComponent(String(order.id))}`, { replace: false })
+    } catch {
+      void 0
+    }
   }
 
   const statusOptions = React.useMemo(
@@ -286,8 +329,20 @@ export function RecentOrders({
 
       <ScrollArea className="flex-1 min-h-0">
         {ordersError && (
-          <div className="border-b bg-amber-500/10 px-4 py-2 text-[11px] text-amber-700 dark:text-amber-300">
-            API unreachable — using demo fallback.
+          <div className="flex items-start gap-2 border-b bg-amber-500/10 px-4 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span>Unable to load orders: {ordersError} — Showing demo fallback.</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0"
+              onClick={retryLoadOrders}
+              aria-label="Retry load orders"
+            >
+              <RefreshCcw className="h-3 w-3" />
+            </Button>
           </div>
         )}
         {ordersLoading ? (
@@ -334,9 +389,50 @@ export function RecentOrders({
         >
           <CreateOrderWizard
             onClose={() => setOpenCreate(false)}
-            onOrderCreated={(o) => {
+            onOrderCreated={async (o, backendRes) => {
               setCreatedOrder(o)
               setSuccessOpen(true)
+              if (USE_BACKEND_API) {
+                const targetId = backendRes?.orderId
+                  ? String(backendRes.orderId)
+                  : null
+                try {
+                  toast.toast({
+                    title: "Order created",
+                    description: `Order ${o.orderNumber} has been created successfully.`,
+                  })
+                } catch {
+                  void 0
+                }
+                try {
+                  setOpenCreate(false)
+                } catch {
+                  void 0
+                }
+                // Force refresh list, then go to the new order detail
+                try {
+                  await loadOrders({ notifyErr: false })
+                } catch (err) {
+                  console.warn("[create-order] refresh list failed", err)
+                }
+                if (targetId) {
+                  try {
+                    setSelectedId(targetId)
+                  } catch {
+                    void 0
+                  }
+                  try {
+                    workspace?.selectOrderById(targetId, true)
+                  } catch {
+                    void 0
+                  }
+                  try {
+                    navigate(`/orders/${encodeURIComponent(targetId)}`, { replace: false })
+                  } catch {
+                    void 0
+                  }
+                }
+              }
             }}
           />
         </DialogContent>

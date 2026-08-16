@@ -15,6 +15,9 @@ import {
   isPaginated,
 } from "./client"
 import type {
+  ApiCreateOrderAddress,
+  ApiCreateOrderItem,
+  ApiCreateOrderRequest,
   ApiOrderAddonRaw,
   ApiOrderDetailRaw,
   ApiOrderItemRaw,
@@ -474,3 +477,230 @@ export function buildEmptyMapped(order: DemoOrder): { detail: DemoOrderDetail; a
   const activity = buildDemoOrderActivity(detail)
   return { detail, activity }
 }
+
+function toBackendProductId(productId: string): number | null {
+  if (typeof productId === "number") return productId
+  const m = /(\d+)/.exec(String(productId || ""))
+  if (!m) return null
+  const n = parseInt(m[1], 10)
+  return Number.isFinite(n) ? n : null
+}
+
+export interface CreateOrderBackendInput {
+  cart: import("@/lib/order-wizard").CartLine[]
+  customerName: string
+  mobileNumber: string
+  email?: string | null
+  address: import("@/services/demo-orders-create").DeliveryAddress
+  deliveryFee?: number | string | null
+  discountPercentage?: number | string | null
+  discountAmount?: number | string | null
+  notes?: string | null
+  paymentMethod?: string | null
+  paymentStatus?: string | null
+  source?: string
+}
+
+export interface CreateOrderBackendResult {
+  orderId: string
+  orderNumber: string
+  summary?: DemoOrder | null
+}
+
+export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCreateOrderRequest | null {
+  const items: ApiCreateOrderItem[] = input.cart
+    .map((l) => {
+      const productId = toBackendProductId(l.productId)
+      if (!productId) return null
+      const mapped: ApiCreateOrderItem = {
+        product_id: productId,
+        quantity: Math.max(1, Math.floor(l.quantity || 1)),
+        unit_price: Number(l.product?.price) || 0,
+      }
+      if (Array.isArray(l.addons) && l.addons.length > 0) {
+        const mappedAddons: ApiCreateOrderItem["addons"] = l.addons
+          .map((a) => {
+            const backId = toBackendProductId(a.productId)
+            if (!backId) return null
+            return {
+              product_id: backId,
+              quantity: 1,
+              unit_price: Number(a.price) || 0,
+            } as const
+          })
+          .filter((x): x is NonNullable<typeof x> => !!x)
+        if (mappedAddons.length > 0) mapped.addons = mappedAddons
+      }
+      return mapped
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x)
+  if (items.length === 0) return null
+  const address: ApiCreateOrderAddress | undefined = (() => {
+    const zone = input.address?.zone ? String(input.address.zone).trim() || null : null
+    const street = input.address?.street ? String(input.address.street).trim() || null : null
+    const building_number = input.address?.buildingNumber ? String(input.address.buildingNumber).trim() || null : null
+    const latitude = input.address?.location?.latitude ? Number(input.address.location.latitude) : null
+    const longitude = input.address?.location?.longitude ? Number(input.address.location.longitude) : null
+    const location_label = input.address?.location?.locationLabel
+      ? String(input.address.location.locationLabel).trim() || null
+      : null
+    if (
+      !zone &&
+      !street &&
+      !building_number &&
+      latitude == null &&
+      longitude == null &&
+      !location_label
+    ) return undefined
+    return {
+      zone,
+      street,
+      building_number,
+      latitude,
+      longitude,
+      location_label,
+    }
+  })()
+  const payload: ApiCreateOrderRequest = {
+    customer_name: input.customerName.trim(),
+    customer_phone: String(input.mobileNumber || "").trim(),
+    items,
+  }
+  if (input.email) payload.customer_email = String(input.email).trim() || null
+  if (address) payload.address = address
+  if (input.paymentMethod != null) payload.payment_method = input.paymentMethod || null
+  if (input.paymentStatus != null) payload.payment_status = input.paymentStatus || null
+  if (input.deliveryFee != null) payload.delivery_fee = input.deliveryFee
+  if (input.discountPercentage != null) payload.discount_percentage = input.discountPercentage
+  if (input.discountAmount != null) payload.discount_amount = input.discountAmount
+  if (input.notes) payload.notes = input.notes
+  if (input.source) payload.source = input.source
+  return payload
+}
+
+export class ApiCreateOrderError extends Error {
+  readonly status: number
+  readonly fieldErrors: Record<string, string[]>
+  readonly rawBody: unknown
+  constructor(
+    status: number,
+    message: string,
+    rawBody: unknown,
+    fieldErrors?: Record<string, string[]>
+  ) {
+    super(message)
+    this.name = "ApiCreateOrderError"
+    this.status = status
+    this.rawBody = rawBody
+    this.fieldErrors = fieldErrors ?? {}
+  }
+}
+
+function readFieldErrors(body: unknown): Record<string, string[]> {
+  if (!body || typeof body !== "object") return {}
+  const acc: Record<string, string[]> = {}
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      const msgs: string[] = v
+        .map((x) => (typeof x === "string" ? x : x != null ? String(x) : null))
+        .filter((x): x is string => !!x)
+      if (msgs.length > 0) acc[k] = msgs
+    } else if (typeof v === "string") {
+      acc[k] = [v]
+    } else if (v && typeof v === "object") {
+      const nested = readFieldErrors(v)
+      for (const [nk, nv] of Object.entries(nested)) acc[`${k}.${nk}`] = nv
+    }
+  }
+  return acc
+}
+
+export async function createOrderBackend(
+  input: CreateOrderBackendInput,
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void
+): Promise<CreateOrderBackendResult> {
+  const payload = mapCreateOrderInputToApi(input)
+  if (!payload) {
+    throw new ApiCreateOrderError(400, "Cart must contain at least one valid product.", null)
+  }
+  if (!USE_BACKEND_API) {
+    throw new ApiCreateOrderError(
+      500,
+      "Backend API is disabled (VITE_USE_BACKEND_API=false). Cannot create order.",
+      null
+    )
+  }
+  try {
+    const resp = await apiFetch<unknown>("/orders/", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: payload as any,
+      query: {},
+    })
+    let summary: DemoOrder | null = null
+    let orderId: string | null = null
+    let orderNumber: string = ""
+    if (resp && typeof resp === "object") {
+      const anyResp = resp as any
+      const candidateOrderSummary = (() => {
+        const keys = ["order", "data", "created_order", "result"] as const
+        for (const k of keys) {
+          if (anyResp[k] && typeof anyResp[k] === "object") return anyResp[k]
+        }
+        return null
+      })()
+      const maybeSummary = candidateOrderSummary ?? anyResp
+      orderId = String(
+        maybeSummary.id ??
+          maybeSummary.order_id ??
+          maybeSummary.pk ??
+          anyResp.id ??
+          anyResp.order_id ??
+          anyResp.pk ??
+          ""
+      )
+      orderNumber = String(
+        maybeSummary.reference ??
+          maybeSummary.order_number ??
+          maybeSummary.orderNumber ??
+          anyResp.reference ??
+          anyResp.order_number ??
+          anyResp.orderNumber ??
+          ""
+      )
+      try {
+        summary =
+          maybeSummary && typeof maybeSummary === "object" && "id" in maybeSummary
+            ? mapApiOrderSummaryToWorkspaceOrder(maybeSummary as ApiOrderSummary)
+            : null
+      } catch {
+        summary = null
+      }
+    }
+    if (!orderId) {
+      throw new ApiCreateOrderError(502, "Order created but backend returned no order id.", resp)
+    }
+    return { orderId, orderNumber, summary }
+  } catch (err) {
+    const anyErr = err as any
+    const status = Number(anyErr?.status ?? 500) || 500
+    const body = (anyErr as any)?.responseBody
+    const fieldErrors = readFieldErrors(body)
+    const firstMsg = (() => {
+      for (const msgs of Object.values(fieldErrors)) {
+        if (msgs.length > 0) return msgs[0]
+      }
+      return null
+    })()
+    const baseMessage = firstMsg || anyErr?.message || "Unable to create order. Please try again."
+    if (notify && status !== 401) {
+      notify("Order creation failed", baseMessage, "destructive")
+    }
+    throw new ApiCreateOrderError(status, baseMessage, body, fieldErrors)
+  }
+}
+
+void fallbackWarn

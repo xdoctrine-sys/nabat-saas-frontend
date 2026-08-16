@@ -19,6 +19,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 interface AuthContextType {
   user: DemoUser | null
   isAuthenticated: boolean
+  authLoading: boolean
   login: (emailOrUsername: string, password: string) => Promise<{ success: boolean; error?: string }>
   logout: () => void
   backendUserKind: "none" | "backend" | "demo"
@@ -28,6 +29,7 @@ const AuthContext = createContext<AuthContextType | null>(null)
 
 function AuthProviderInner({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<DemoUser | null>(null)
+  const [authLoading, setAuthLoading] = useState<boolean>(true)
   const [backendUserKind, setBackendUserKind] = useState<"none" | "backend" | "demo">("demo")
   const navigate = useNavigate()
   const location = useLocation()
@@ -51,6 +53,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     })
 
     if (!USE_BACKEND_API) {
+      setAuthLoading(false)
       return () => {
         cancelled = true
         setOnUnauthorized(null)
@@ -80,10 +83,17 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       } catch (err) {
         if (cancelled) return
         console.warn("[auth] backend me lookup failed, keeping current state", err)
+      } finally {
+        if (!cancelled) setAuthLoading(false)
       }
     })()
+    // Fallback loading timeout au cas où fetchMe bloque
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled) setAuthLoading((cur) => (cur ? false : cur))
+    }, 4000)
     return () => {
       cancelled = true
+      clearTimeout(fallbackTimer)
       setOnUnauthorized(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -140,6 +150,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       value={{
         user,
         isAuthenticated: !!user,
+        authLoading,
         login,
         logout,
         backendUserKind,

@@ -28,6 +28,12 @@ import {
   type CreatedOrder,
 } from "@/services/demo-orders-create"
 import {
+  createOrderBackend,
+  ApiCreateOrderError,
+  type CreateOrderBackendResult,
+} from "@/services/api/orders"
+import { USE_BACKEND_API } from "@/services/api/client"
+import {
   computeDiscountFromValue,
   type DiscountSelectorValue,
 } from "./discount-selector"
@@ -36,7 +42,7 @@ export interface CheckoutPanelProps {
   draft: OrderDraft
   discountValue: DiscountSelectorValue
   onBack: () => void
-  onOrderCreated?: (order: CreatedOrder) => void
+  onOrderCreated?: (order: CreatedOrder, backend?: CreateOrderBackendResult) => void
 }
 
 interface CheckoutFormValues {
@@ -51,6 +57,8 @@ interface CheckoutFormErrors {
   customerName?: string
   mobileNumber?: string
   address?: string
+  nonField?: string[]
+  fields?: Record<string, string[]>
 }
 
 const emptyValues = (): CheckoutFormValues => ({
@@ -92,6 +100,26 @@ export function CheckoutPanel({
     },
     []
   )
+
+  const flattenBackendErrorsToForm = (
+    fieldErrors: Record<string, string[]>
+  ): Partial<CheckoutFormErrors> => {
+    const next: Partial<CheckoutFormErrors> = { fields: fieldErrors }
+    for (const [key, msgs] of Object.entries(fieldErrors)) {
+      const first = msgs[0] ?? ""
+      const low = key.toLowerCase()
+      if (/customer|name/.test(low)) {
+        next.customerName = next.customerName ?? first
+      } else if (/phone|mobile/.test(low)) {
+        next.mobileNumber = next.mobileNumber ?? first
+      } else if (/address|zone|street|building/.test(low)) {
+        next.address = next.address ?? first
+      } else if (/non_field|nonField|detail|items/.test(low) || key === "nonFieldErrors") {
+        next.nonField = next.nonField ? [...next.nonField, ...msgs] : [...msgs]
+      }
+    }
+    return next
+  }
 
   const validate = React.useCallback((): boolean => {
     const next: CheckoutFormErrors = {}
@@ -137,18 +165,112 @@ export function CheckoutPanel({
         buildingNumber: values.buildingNumber.trim() || null,
         location: selectedLocation,
       }
-      const created = await createDemoOrder({
+      const submitPayload = {
         cart: draft.cart,
         customerName: values.customerName,
         mobileNumber: values.mobileNumber,
         address,
-        subtotal,
-        selectedDiscount: discountCalc.selectedDiscount,
+        deliveryFee: 0,
         discountPercentage: discountCalc.percentage,
         discountAmount: discountCalc.amount,
-        total,
-      })
-      onOrderCreated?.(created)
+        notes: null,
+        paymentMethod: "cash_on_delivery",
+        paymentStatus: "unpaid",
+        source: "saas_staff_web",
+      } as const
+      let createdOrder: CreatedOrder
+      let backendResult: CreateOrderBackendResult | undefined
+      if (USE_BACKEND_API) {
+        try {
+          backendResult = await createOrderBackend(submitPayload)
+          const summaryOrder = backendResult.summary ?? null
+          if (summaryOrder) {
+            const detailLines = draft.cart.map((l) => {
+              const addonsSum = l.addons.reduce((s, a) => s + a.price, 0)
+              const unit = l.product.price + addonsSum
+              return {
+                productId: l.productId,
+                productName: l.product.name,
+                quantity: l.quantity,
+                unitPrice: unit,
+                addons: l.addons,
+                lineTotal: l.quantity * unit,
+              }
+            })
+            createdOrder = {
+              orderNumber: backendResult.orderNumber || summaryOrder.orderNumber,
+              customerName: summaryOrder.customerName || values.customerName,
+              mobileNumber: summaryOrder.customerPhone || values.mobileNumber,
+              address,
+              lines: detailLines,
+              subtotal,
+              selectedDiscount: discountCalc.selectedDiscount,
+              discountPercentage: discountCalc.percentage,
+              discountAmount: discountCalc.amount,
+              total: total,
+              createdAt: summaryOrder.createdAt instanceof Date
+                ? summaryOrder.createdAt
+                : new Date(),
+            }
+          } else {
+            createdOrder = await createDemoOrder({
+              cart: draft.cart,
+              customerName: values.customerName,
+              mobileNumber: values.mobileNumber,
+              address,
+              subtotal,
+              selectedDiscount: discountCalc.selectedDiscount,
+              discountPercentage: discountCalc.percentage,
+              discountAmount: discountCalc.amount,
+              total,
+            })
+            if (backendResult.orderNumber) createdOrder.orderNumber = backendResult.orderNumber
+          }
+        } catch (err) {
+          if (err instanceof ApiCreateOrderError) {
+            if (err.status === 400 || err.status === 422) {
+              const mapped = flattenBackendErrorsToForm(err.fieldErrors)
+              setErrors((prev) => ({ ...prev, ...mapped }))
+              const combinedMsg = [
+                err.message,
+                ...(mapped.nonField ?? []),
+              ]
+                .filter(Boolean)
+                .join(" · ")
+              setSubmitError(
+                combinedMsg || "Invalid order submission. Please check the highlighted fields."
+              )
+              return
+            }
+          }
+          const fallbackCreated = await createDemoOrder({
+            cart: draft.cart,
+            customerName: values.customerName,
+            mobileNumber: values.mobileNumber,
+            address,
+            subtotal,
+            selectedDiscount: discountCalc.selectedDiscount,
+            discountPercentage: discountCalc.percentage,
+            discountAmount: discountCalc.amount,
+            total,
+          })
+          onOrderCreated?.(fallbackCreated)
+          return
+        }
+      } else {
+        createdOrder = await createDemoOrder({
+          cart: draft.cart,
+          customerName: values.customerName,
+          mobileNumber: values.mobileNumber,
+          address,
+          subtotal,
+          selectedDiscount: discountCalc.selectedDiscount,
+          discountPercentage: discountCalc.percentage,
+          discountAmount: discountCalc.amount,
+          total,
+        })
+      }
+      onOrderCreated?.(createdOrder, backendResult)
     } catch (_err) {
       void _err
       setSubmitError("Unable to create order. Please try again.")
