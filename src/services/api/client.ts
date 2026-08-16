@@ -129,6 +129,26 @@ export async function apiFetch<T = unknown>(
       }
     }
 
+    if (initRest.body && !(initRest.body instanceof FormData) && typeof initRest.body !== "string") {
+      if (!mergedHeaders.has("Content-Type")) {
+        mergedHeaders.set("Content-Type", "application/json")
+      }
+      if (typeof console !== "undefined") {
+        try {
+          const cloneBody = initRest.body
+          const payloadString = typeof cloneBody === "object" ? JSON.stringify(cloneBody) : String(cloneBody)
+          console.info("[apiFetch] request", {
+            path,
+            method: (initRest.method || "GET").toUpperCase(),
+            contentType: mergedHeaders.get("content-type") ?? null,
+            payload: payloadString,
+          })
+        } catch {
+          void 0
+        }
+      }
+      initRest.body = JSON.stringify(initRest.body)
+    }
     if (
       initRest.body &&
       !(initRest.body instanceof FormData) &&
@@ -155,7 +175,48 @@ export async function apiFetch<T = unknown>(
     let body: unknown = undefined
     if (resp.status !== 204) {
       try {
-        body = isJson ? await resp.json() : await resp.text()
+        const text = await resp.text()
+        const contentType = resp.headers.get("content-type")
+        if (typeof console !== "undefined") {
+          try {
+            console.info("[apiFetch] response", {
+              path,
+              status: resp.status,
+              statusText: resp.statusText,
+              contentType: contentType ?? null,
+              bodyText: text,
+              isJson,
+            })
+          } catch {
+            void 0
+          }
+        }
+        if (text) {
+          if (isJson) {
+            try {
+              body = JSON.parse(text)
+            } catch (parseErr) {
+              if (typeof console !== "undefined") {
+                try {
+                  console.warn("[apiFetch] JSON parse failed on supposedly JSON response", {
+                    path,
+                    status: resp.status,
+                    contentType,
+                    text,
+                    parseErr,
+                  })
+                } catch {
+                  void 0
+                }
+              }
+              body = { detail: text }
+            }
+          } else {
+            body = text
+          }
+        } else {
+          body = undefined
+        }
       } catch {
         body = undefined
       }
