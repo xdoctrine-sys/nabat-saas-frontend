@@ -108,14 +108,32 @@ export function CheckoutPanel({
     for (const [key, msgs] of Object.entries(fieldErrors)) {
       const first = msgs[0] ?? ""
       const low = key.toLowerCase()
-      if (/customer|name/.test(low)) {
+      if (low === "customer.name" || /customer\.name/.test(low)) {
+        next.customerName = next.customerName ?? first
+      } else if (/customer/.test(low) && /email/.test(low)) {
+        next.nonField = next.nonField ? [...next.nonField, `${key}: ${first}`] : [`${key}: ${first}`]
+      } else if (low === "customer.phone" || /customer\.phone/.test(low) || /customer/.test(low) && /phone|mobile/.test(low)) {
+        next.mobileNumber = next.mobileNumber ?? first
+      } else if (/customer/.test(low) && /notes/.test(low)) {
+        next.nonField = next.nonField ? [...next.nonField, `${key}: ${first}`] : [`${key}: ${first}`]
+      } else if (/customer|name/.test(low) && !next.customerName) {
         next.customerName = next.customerName ?? first
       } else if (/phone|mobile/.test(low)) {
         next.mobileNumber = next.mobileNumber ?? first
-      } else if (/address|zone|street|building/.test(low)) {
+      } else if (low.startsWith("address.zone") || /address\.zone/.test(low)) {
         next.address = next.address ?? first
+      } else if (low.startsWith("address.street") || low.startsWith("address.building") || /address\.(street|building|raw|location_url)/.test(low) || /address|zone|street|building/.test(low)) {
+        next.address = next.address ?? first
+      } else if (/latitude|longitude/.test(low)) {
+        next.address = next.address ?? first
+      } else if (/items|addons|product_id|quantity/.test(low)) {
+        next.nonField = next.nonField ? [...next.nonField, `${key}: ${first}`] : [`${key}: ${first}`]
+      } else if (/payment_method|payment_status|delivery_fee|discount|source/.test(low)) {
+        next.nonField = next.nonField ? [...next.nonField, `${key}: ${first}`] : [`${key}: ${first}`]
       } else if (/non_field|nonField|detail|items/.test(low) || key === "nonFieldErrors") {
         next.nonField = next.nonField ? [...next.nonField, ...msgs] : [...msgs]
+      } else {
+        next.nonField = next.nonField ? [...next.nonField, `${key}: ${first}`] : [`${key}: ${first}`]
       }
     }
     return next

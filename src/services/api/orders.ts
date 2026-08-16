@@ -596,27 +596,31 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
     .filter((x): x is NonNullable<typeof x> => !!x)
   if (items.length === 0) return null
 
-  const zone = input.address?.zone ? String(input.address.zone).trim() || null : null
-  const street = input.address?.street ? String(input.address.street).trim() || null : null
-  const building = input.address?.buildingNumber ? String(input.address.buildingNumber).trim() || null : null
-  const latitude = input.address?.location?.latitude ? Number(input.address.location.latitude) : null
-  const longitude = input.address?.location?.longitude ? Number(input.address.location.longitude) : null
+  const zone = input.address?.zone ? String(input.address.zone).trim() : ""
+  const street = input.address?.street ? String(input.address.street).trim() : ""
+  const building = input.address?.buildingNumber ? String(input.address.buildingNumber).trim() : ""
+  const latitude = Number(input.address?.location?.latitude)
+  const longitude = Number(input.address?.location?.longitude)
   const label = input.address?.location?.locationLabel
-    ? String(input.address.location.locationLabel).trim() || null
-    : null
+    ? String(input.address.location.locationLabel).trim()
+    : ""
 
-  const rawParts = [zone, street, building && `Bldg ${building}`, label].filter(Boolean)
-  const hasAnyAddress = zone || street || building || latitude != null || longitude != null || label
+  const hasLat = Number.isFinite(latitude) && !Number.isNaN(latitude)
+  const hasLng = Number.isFinite(longitude) && !Number.isNaN(longitude)
+
+  const rawPartsRaw = [zone, street, building ? `Bldg ${building}` : "", label].filter((s) => typeof s === "string" && s.length > 0)
+  const rawAddress = rawPartsRaw.length > 0 ? rawPartsRaw.join(" - ") : ""
+  const hasAnyAddress = Boolean(zone || street || building || hasLat || hasLng || label)
 
   const address: ApiCreateOrderRequest["address"] = hasAnyAddress
     ? {
-        zone: zone ?? null,
-        street: street ?? null,
-        building: building ?? null,
-        raw: rawParts.length > 0 ? rawParts.join(" - ") : null,
-        location_url: label ?? null,
-        latitude: latitude ?? null,
-        longitude: longitude ?? null,
+        zone: zone || "",
+        street: street || "",
+        building: building || "",
+        raw: rawAddress || "",
+        location_url: label || "",
+        ...(hasLat ? { latitude: Number(latitude.toFixed(6)) } : null),
+        ...(hasLng ? { longitude: Number(longitude.toFixed(6)) } : null),
       }
     : null
 
@@ -625,10 +629,10 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
 
   const payload: ApiCreateOrderRequest = {
     customer: {
-      name: input.customerName.trim(),
-      phone: String(input.mobileNumber || "").trim(),
-      email: input.email ? String(input.email).trim() || null : null,
-      notes: null,
+      name: String(input.customerName ?? "").trim(),
+      phone: String(input.mobileNumber ?? "").trim(),
+      email: input.email ? String(input.email).trim() : "",
+      notes: "",
     },
     items,
     payment_method: input.paymentMethod ? String(input.paymentMethod).trim() : "cash",
@@ -638,6 +642,7 @@ export function mapCreateOrderInputToApi(input: CreateOrderBackendInput): ApiCre
     notes: input.notes ? String(input.notes).trim() || "Created from SaaS" : "Created from SaaS",
     source: input.source || "saas_frontend",
   }
+  if (address) payload.address = address
   return payload
 }
 
@@ -661,18 +666,31 @@ export class ApiCreateOrderError extends Error {
 
 function readFieldErrors(body: unknown): Record<string, string[]> {
   if (!body || typeof body !== "object") return {}
+  const anyBody = body as Record<string, unknown>
+  const candidates: Record<string, unknown>[] = [body as Record<string, unknown>]
+  if (anyBody.errors && typeof anyBody.errors === "object" && anyBody.errors !== null) {
+    candidates.unshift(anyBody.errors as Record<string, unknown>)
+  }
   const acc: Record<string, string[]> = {}
-  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
-    if (Array.isArray(v)) {
-      const msgs: string[] = v
-        .map((x) => (typeof x === "string" ? x : x != null ? String(x) : null))
-        .filter((x): x is string => !!x)
-      if (msgs.length > 0) acc[k] = msgs
-    } else if (typeof v === "string") {
-      acc[k] = [v]
-    } else if (v && typeof v === "object") {
-      const nested = readFieldErrors(v)
-      for (const [nk, nv] of Object.entries(nested)) acc[`${k}.${nk}`] = nv
+  for (const c of candidates) {
+    for (const [k, v] of Object.entries(c)) {
+      if (k === "detail" || k === "errors") continue
+      if (acc[k] && acc[k].length > 0) continue
+      if (Array.isArray(v)) {
+        const msgs: string[] = v
+          .map((x) => (typeof x === "string" ? x : x != null ? String(x) : null))
+          .filter((x): x is string => !!x)
+        if (msgs.length > 0) acc[k] = msgs
+      } else if (typeof v === "string") {
+        acc[k] = [v]
+      } else if (v && typeof v === "object") {
+        const nested = readFieldErrors(v)
+        for (const [nk, nv] of Object.entries(nested)) {
+          const composed = `${k}.${nk}`
+          if (acc[composed] && acc[composed].length > 0) continue
+          acc[composed] = nv
+        }
+      }
     }
   }
   return acc
@@ -752,13 +770,29 @@ export async function createOrderBackend(
     const status = Number(anyErr?.status ?? 500) || 500
     const body = (anyErr as any)?.responseBody
     const fieldErrors = readFieldErrors(body)
+    if (typeof console !== "undefined") {
+      try {
+        console.warn("[CreateOrder] backend validation errors", {
+          status,
+          detail: body && typeof body === "object" ? (body as any).detail : null,
+          errors: body && typeof body === "object" ? (body as any).errors : null,
+          fieldErrors,
+          rawBody: body,
+        })
+      } catch {
+        void 0
+      }
+    }
+    const detailMsg = body && typeof body === "object" && typeof (body as any).detail === "string"
+      ? String((body as any).detail)
+      : null
     const firstMsg = (() => {
       for (const msgs of Object.values(fieldErrors)) {
         if (msgs.length > 0) return msgs[0]
       }
       return null
     })()
-    const baseMessage = firstMsg || anyErr?.message || "Unable to create order. Please try again."
+    const baseMessage = detailMsg || firstMsg || anyErr?.message || "Unable to create order. Please try again."
     if (notify && status !== 401) {
       notify("Order creation failed", baseMessage, "destructive")
     }
