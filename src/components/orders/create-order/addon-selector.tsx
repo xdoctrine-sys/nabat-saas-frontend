@@ -266,7 +266,12 @@ export function AddonModal({
       aria-modal="true"
       role="dialog"
       aria-label="Add add-ons"
-      style={{ position: "fixed", inset: 0, display: "block" }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        display: "block",
+        zIndex: 2147483645,
+      }}
     >
       <div
         ref={overlayRef}
