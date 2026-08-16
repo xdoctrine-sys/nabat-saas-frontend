@@ -9,6 +9,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { CartItem } from "./cart-item"
+import { AddonModal } from "./addon-selector"
+import type { CartLine } from "@/lib/order-wizard"
 import {
   DiscountSelector,
   computeDiscountFromValue,
@@ -51,11 +53,17 @@ export function CartPanel({
   const [cartView, setCartView] = React.useState<CartView>("cart")
   const [discountValue, setDiscountValue] =
     React.useState<DiscountSelectorValue>(emptyDiscountValue())
+  const [selectedAddonLine, setSelectedAddonLine] = React.useState<CartLine | null>(null)
 
   const items = draft.cart
   const count = cartItemsCount(draft)
   const subtotal = cartSubtotal(draft)
   const hasItems = items.length > 0
+
+  const selectedLineCurrent = React.useMemo<CartLine | null>(() => {
+    if (!selectedAddonLine) return null
+    return draft.cart.find((l) => l.id === selectedAddonLine.id) ?? selectedAddonLine
+  }, [draft.cart, selectedAddonLine])
 
   const lastSignature = React.useRef<string>(serializeCartSignature(draft))
   React.useEffect(() => {
@@ -204,6 +212,7 @@ export function CartPanel({
                     onRemove={onRemove}
                     onAddAddon={onAddAddon}
                     onRemoveAddon={onRemoveAddon}
+                    onRequestOpenAddons={setSelectedAddonLine}
                   />
                 ))}
               </ul>
@@ -260,6 +269,13 @@ export function CartPanel({
           onOrderCreated={onOrderCreated}
         />
       ) : null}
+
+      <AddonModal
+        open={selectedAddonLine !== null}
+        line={selectedLineCurrent}
+        onClose={() => setSelectedAddonLine(null)}
+        onAdd={onAddAddon}
+      />
     </div>
   )
 }

@@ -20,6 +20,7 @@ export interface CartItemProps {
   onRemove: (lineId: string) => void
   onAddAddon: (lineId: string, addon: CartLineAddon) => void
   onRemoveAddon: (lineId: string, addonProductId: string) => void
+  onRequestOpenAddons: (line: CartLine) => void
   className?: string
 }
 
@@ -28,8 +29,9 @@ export function CartItem({
   onIncrement,
   onDecrement,
   onRemove,
-  onAddAddon,
+  onAddAddon: _onAddAddon,
   onRemoveAddon,
+  onRequestOpenAddons,
   className,
 }: CartItemProps) {
   const unitPrice = lineUnitPrice(line)
@@ -137,38 +139,36 @@ export function CartItem({
         </Button>
       </div>
 
-      <div className="mt-1 flex flex-col items-stretch justify-start gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => onDecrement(line.id)}
-              disabled={line.quantity <= 1}
-              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              aria-label="Decrease quantity"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </Button>
-            <span className="min-w-[28px] select-none text-center text-sm font-medium tabular-nums text-foreground">
-              {line.quantity}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => onIncrement(line.id)}
-              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              aria-label="Increase quantity"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => onDecrement(line.id)}
+            disabled={line.quantity <= 1}
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            aria-label="Decrease quantity"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </Button>
+          <span className="min-w-[28px] select-none text-center text-sm font-medium tabular-nums text-foreground">
+            {line.quantity}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => onIncrement(line.id)}
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            aria-label="Increase quantity"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
         </div>
         <AddonSelector
           line={line}
-          onAdd={(addon) => onAddAddon(line.id, addon)}
+          onRequestOpen={onRequestOpenAddons}
         />
       </div>
 
