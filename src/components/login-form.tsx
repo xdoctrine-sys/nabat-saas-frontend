@@ -16,7 +16,7 @@ export function LoginForm({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<"div">) {
-  const [email, setEmail] = useState("")
+  const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -27,7 +27,7 @@ export function LoginForm({
     e.preventDefault()
     setError(null)
     setLoading(true)
-    const result = await login(email, password)
+    const result = await login(username, password)
     setLoading(false)
     if (result.success) {
       navigate("/", { replace: true })
@@ -50,14 +50,14 @@ export function LoginForm({
           <form onSubmit={onSubmit}>
             <div className="grid gap-6">
               <div className="grid gap-2">
-                <Label htmlFor="email">Email or username</Label>
+                <Label htmlFor="username">Username</Label>
                 <Input
-                  id="email"
-                  type="email"
-                  placeholder="staff@nabat.demo"
+                  id="username"
+                  type="text"
+                  placeholder="Enter your Django username"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
                   autoComplete="username"
                 />
               </div>
