@@ -72,8 +72,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
       }
     >
       <AppSidebar showSecondarySidebar={showSecondarySidebar} />
-      <SidebarInset className="h-screen overflow-hidden">
-        <header className="flex shrink-0 flex-col gap-1 border-b px-4 py-2.5 sm:py-3">
+      <SidebarInset className="h-screen min-w-0 overflow-hidden">
+        <header className="flex shrink-0 flex-col gap-1 border-b px-4 py-2 sm:px-5 sm:py-2.5">
           <div className="flex w-full items-center gap-2">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-1 h-4" />
@@ -135,7 +135,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </span>
           </div>
         )}
-        <main className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-3 md:px-5 md:py-4">
+        <main className="flex flex-1 min-h-0 w-full flex-col overflow-auto">
           {children}
         </main>
       </SidebarInset>

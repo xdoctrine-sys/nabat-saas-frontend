@@ -79,7 +79,7 @@ export function SettingsPage() {
 
   if (isMobile) {
     return (
-      <div className="flex h-full min-h-0 w-full flex-col gap-3 px-1 py-1">
+      <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-2 px-3 py-3">
         <Tabs value={tab} onValueChange={(v) => setTabSafe(v as SettingsTabId)} className="flex h-full min-h-0 w-full flex-1 flex-col">
           <TabsList className="grid w-full grid-cols-4">
             {tabs.map((t) => (
@@ -90,7 +90,7 @@ export function SettingsPage() {
             ))}
           </TabsList>
           <ScrollArea className="mt-2 h-full min-h-0 w-full flex-1 overflow-hidden">
-            <div className="flex flex-col gap-4 pb-6">
+            <div className="flex flex-col gap-4 pb-8 pt-1">
               <TabsContent value="invoice" className="mt-0">
                 <InvoiceTemplateSettings />
               </TabsContent>
@@ -111,29 +111,29 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
       <Tabs
         value={tab}
         onValueChange={(v) => setTabSafe(v as SettingsTabId)}
         orientation="vertical"
-        className="grid h-full min-h-0 w-full flex-1 grid-cols-[230px_minmax(0,1fr)] gap-0 overflow-hidden border border-border rounded-md bg-background"
+        className="grid h-full min-h-0 w-full flex-1 grid-cols-[240px_minmax(0,1fr)] gap-0 overflow-hidden border-0 bg-background"
       >
-        <div className="flex h-full min-h-0 flex-col border-r border-border bg-sidebar">
+        <div className="flex h-full min-h-0 flex-col border-r border-border/70 bg-sidebar/40">
           <ScrollArea className="h-full min-h-0">
-            <TabsList className="flex h-auto flex-col items-stretch gap-0.5 bg-transparent p-2">
+            <TabsList className="flex h-auto flex-col items-stretch gap-0.5 bg-transparent p-3">
               {tabs.map((t) => (
                 <TabsTrigger
                   key={t.id}
                   value={t.id}
                   data-orientation="vertical"
                   className={cn(
-                    "flex flex-row items-start justify-start gap-2 rounded-md px-2.5 py-2 text-left text-[13px] data-[state=active]:bg-sidebar-accent data-[state=active]:text-sidebar-accent-foreground data-[state=active]:shadow-none"
+                    "flex flex-row items-start justify-start gap-2.5 rounded-md px-3 py-2.5 text-left text-[13.5px] data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:ring-1 data-[state=active]:ring-border/80"
                   )}
                 >
-                  <t.icon className="mt-0.5 h-4 w-4 shrink-0 opacity-80" />
+                  <t.icon className="mt-0.5 h-[18px] w-[18px] shrink-0 opacity-85" />
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-medium">{t.label}</span>
-                    <span className="truncate text-[10.5px] font-normal text-muted-foreground opacity-90">
+                    <span className="truncate font-semibold">{t.label}</span>
+                    <span className="truncate text-[11px] font-normal text-muted-foreground opacity-95 leading-snug">
                       {t.hint}
                     </span>
                   </div>
@@ -144,17 +144,17 @@ export function SettingsPage() {
         </div>
         <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
           <ScrollArea className="h-full min-h-0 w-full flex-1">
-            <div className="h-full w-full">
-              <TabsContent value="invoice" className="mt-0 h-full px-5 py-4">
+            <div className="h-full w-full px-6 py-5">
+              <TabsContent value="invoice" className="mt-0 h-full">
                 <InvoiceTemplateSettings />
               </TabsContent>
-              <TabsContent value="pwa" className="mt-0 h-full px-5 py-4">
+              <TabsContent value="pwa" className="mt-0 h-full">
                 <PwaSettings />
               </TabsContent>
-              <TabsContent value="notifications" className="mt-0 h-full px-5 py-4">
+              <TabsContent value="notifications" className="mt-0 h-full">
                 <NotificationSettings />
               </TabsContent>
-              <TabsContent value="whatsapp" className="mt-0 h-full px-5 py-4">
+              <TabsContent value="whatsapp" className="mt-0 h-full">
                 <WhatsAppBusinessSettings />
               </TabsContent>
             </div>

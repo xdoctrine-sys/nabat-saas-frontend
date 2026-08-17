@@ -209,7 +209,7 @@ export function PosView({
   )
 
   return (
-    <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background xl:flex-row">
+    <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background lg:flex-row">
       <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {productsError && !productsLoading ? (
           <div className="flex items-center gap-3 border-b px-4 py-3 bg-destructive/10">
@@ -263,7 +263,7 @@ export function PosView({
         />
       </div>
 
-      <div className="hidden xl:flex xl:w-[440px] xl:shrink-0 xl:flex-col xl:border-l xl:border-sidebar-border xl:bg-sidebar xl:text-sidebar-foreground">
+      <div className="hidden lg:flex lg:w-[370px] xl:w-[410px] 2xl:w-[440px] shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground">
         <CartPanel
           draft={draft}
           onUpdateDraft={onUpdateDraft}
@@ -296,7 +296,7 @@ export function PosView({
         variant="default"
         size="lg"
         onClick={() => setDrawerOpen(true)}
-        className="fixed bottom-6 right-6 z-40 xl:hidden inline-flex items-center gap-2 rounded-2xl px-5 py-3 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.3)] ring-1 ring-primary/20"
+        className="fixed bottom-5 right-5 z-40 lg:hidden inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.35)] ring-1 ring-primary/20"
       >
         <ShoppingCart className="h-5 w-5" />
         <span className="font-semibold">Cart</span>
