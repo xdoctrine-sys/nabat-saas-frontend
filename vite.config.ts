@@ -130,6 +130,7 @@ export default defineConfig({
     port: Number(process.env.PORT) || 4173,
     allowedHosts: [
       "nabat-saas-frontend-production.up.railway.app",
+      "saas.nabat.online",
     ],
   },
 })
