@@ -34,7 +34,8 @@ export default defineConfig({
           | 'fullscreen'
           | 'minimal-ui'
           | 'browser') ?? 'standalone',
-        orientation: 'portrait',
+        display_override: ['window-controls-overlay', 'standalone'],
+        orientation: 'landscape',
         lang: 'en',
         icons: [
           {
@@ -50,7 +51,7 @@ export default defineConfig({
             purpose: 'any',
           },
           {
-            src: '/pwa/maskable-icon-512.png',
+            src: '/pwa/maskable-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

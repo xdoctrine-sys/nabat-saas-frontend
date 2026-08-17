@@ -24,6 +24,14 @@ import {
 } from "@/settings/pwa-settings"
 import { usePwa } from "@/providers/PwaProvider"
 import { usePwaInstall } from "@/hooks/use-pwa-install"
+import {
+  readCurrentManifestUrl,
+  readCurrentDisplayMode,
+  readCurrentOrientation,
+  fetchParsedManifest,
+  extractManifestIconUrls,
+  useResolvedPwaConfig,
+} from "@/services/api/pwa-config"
 
 type BeforeInstallPromptEvent = WindowEventMap["beforeinstallprompt"] | null
 
@@ -48,6 +56,13 @@ export function PwaSettings() {
 
   const { triggerUpdateCheck } = usePwa()
   const pwa = usePwaInstall()
+  const resolved = useResolvedPwaConfig()
+  const [manifestUrl, setManifestUrl] = React.useState<string | null>(null)
+  const [runtimeDisplayMode, setRuntimeDisplayMode] = React.useState<string>("browser")
+  const [runtimeOrientation, setRuntimeOrientation] = React.useState<string>("unknown")
+  const [runtimeIcons, setRuntimeIcons] = React.useState<
+    Array<{ sizes: string; src: string; type?: string; purpose?: string }>
+  >([])
 
   const refreshStatus = React.useCallback(async () => {
     setStatusBusy(true)
@@ -55,6 +70,15 @@ export function PwaSettings() {
       const s = await readRuntimePwaStatus()
       setStatus(s)
       await pwa.refreshStatus()
+      setManifestUrl(readCurrentManifestUrl())
+      setRuntimeDisplayMode(readCurrentDisplayMode())
+      setRuntimeOrientation(readCurrentOrientation())
+      try {
+        const parsed = await fetchParsedManifest()
+        setRuntimeIcons(extractManifestIconUrls(parsed))
+      } catch {
+        setRuntimeIcons([])
+      }
     } finally {
       setStatusBusy(false)
     }
@@ -368,6 +392,70 @@ export function PwaSettings() {
                 label="Start URL"
                 value={{ label: pwa.startUrl, state: "info" }}
               />
+            ) : null}
+            <StatusRow
+              label="Manifest URL"
+              value={manifestUrl ? { label: manifestUrl, state: "info" } : { label: "Not found", state: "warn" }}
+              hint={manifestUrl ? manifestUrl.split("/").pop() : "No link[rel=manifest] in <head>."}
+            />
+            <StatusRow
+              label="Display mode"
+              value={{ label: runtimeDisplayMode, state: runtimeDisplayMode.includes("standalone") || runtimeDisplayMode.includes("overlay") ? "ok" : "info" }}
+            />
+            <StatusRow
+              label="Orientation"
+              value={{ label: runtimeOrientation, state: runtimeOrientation.includes("landscape") ? "ok" : "info" }}
+            />
+            <div className="flex flex-col gap-1 rounded-md border border-border bg-background/50 px-3 py-2">
+              <div className="mb-1 flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground">Manifest icons</span>
+              </div>
+              {runtimeIcons.length === 0 ? (
+                <div className="text-[11px] text-muted-foreground">No icons detected yet. Press Refresh Status.</div>
+              ) : (
+                <div className="grid gap-1.5">
+                  {runtimeIcons.map((ic, idx) => (
+                    <div key={`${ic.sizes}-${idx}`} className="flex items-center gap-2 text-[11px]">
+                      <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-medium">
+                        {ic.sizes}
+                      </Badge>
+                      <span className="truncate text-muted-foreground">
+                        {ic.purpose ?? "any"}
+                      </span>
+                      <span className="ml-auto truncate text-muted-foreground font-mono">
+                        {ic.src.split("/").pop()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {resolved.runtime ? (
+              <div className="flex flex-col gap-1 rounded-md border border-border bg-background/50 px-3 py-2">
+                <div className="mb-0.5 flex items-center gap-2">
+                  <span className="text-[11px] text-muted-foreground">Backend config</span>
+                  <Badge variant="outline" className="ml-auto h-5 px-1.5 text-[9.5px]">
+                    source: {resolved.source}
+                  </Badge>
+                </div>
+                <div className="grid gap-1 text-[10.5px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Name</span>
+                    <span className="font-medium">{resolved.effective.appName}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Theme</span>
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <span className="h-3 w-3 rounded border border-sidebar-border" style={{ backgroundColor: resolved.effective.themeColor }} />
+                      {resolved.effective.themeColor}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Version</span>
+                    <span className="font-medium">{resolved.effective.version}</span>
+                  </div>
+                </div>
+              </div>
             ) : null}
           </div>
         </div>
