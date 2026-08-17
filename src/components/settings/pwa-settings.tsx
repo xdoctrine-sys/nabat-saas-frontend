@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
-import { CheckCircle2, XCircle, Loader2, Upload, RotateCcw, Save, Download, FileJson, RefreshCcw, Smartphone } from "lucide-react"
+import { CheckCircle2, XCircle, Loader2, Upload, RotateCcw, Save, Download, FileJson, RefreshCcw, Smartphone, AlertTriangle, Info, X, AlertCircle } from "lucide-react"
 import {
   getPwaSettings,
   updatePwaSettings,
@@ -32,6 +32,8 @@ import {
   extractManifestIconUrls,
   useResolvedPwaConfig,
 } from "@/services/api/pwa-config"
+import { useToast } from "@/components/ui/toast"
+import { cn } from "@/lib/utils"
 
 type BeforeInstallPromptEvent = WindowEventMap["beforeinstallprompt"] | null
 
@@ -54,17 +56,36 @@ export function PwaSettings() {
   const [manifestText, setManifestText] = React.useState<string | null>(null)
   const [showManifest, setShowManifest] = React.useState(false)
 
-  const { triggerUpdateCheck } = usePwa()
+  const [refreshing, setRefreshing] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [checkingUpdate, setCheckingUpdate] = React.useState(false)
+  const [pageAlert, setPageAlert] = React.useState<{ tone: "success" | "error" | "warning" | "info"; title: string; message?: string; expiresAt: number } | null>(null)
+
+  const pageAlertTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const showPageAlert = React.useCallback((alert: Omit<NonNullable<typeof pageAlert>, "expiresAt"> & { ttlMs?: number }) => {
+    const ttl = alert.ttlMs ?? 4200
+    const expiresAt = Date.now() + ttl
+    setPageAlert({ tone: alert.tone, title: alert.title, message: alert.message, expiresAt })
+    if (pageAlertTimer.current) clearTimeout(pageAlertTimer.current)
+    pageAlertTimer.current = setTimeout(() => setPageAlert((prev) => (prev && prev.expiresAt <= expiresAt ? null : prev)), ttl)
+  }, [])
+  React.useEffect(() => {
+    return () => { if (pageAlertTimer.current) clearTimeout(pageAlertTimer.current) }
+  }, [])
+
+  const { triggerUpdateCheck, dismiss: dismissUpdate, applyingUpdate, updatePrompt } = usePwa()
   const pwa = usePwaInstall()
   const resolved = useResolvedPwaConfig()
+  const { toast } = useToast()
   const [manifestUrl, setManifestUrl] = React.useState<string | null>(null)
   const [runtimeDisplayMode, setRuntimeDisplayMode] = React.useState<string>("browser")
   const [runtimeOrientation, setRuntimeOrientation] = React.useState<string>("unknown")
   const [runtimeIcons, setRuntimeIcons] = React.useState<
     Array<{ sizes: string; src: string; type?: string; purpose?: string }>
   >([])
+  const versionIsDev = pwa.appVersion === "dev" || !pwa.appVersion || pwa.appVersion.startsWith("v0.0.0-dev")
 
-  const refreshStatus = React.useCallback(async () => {
+  const doRefreshStatus = React.useCallback(async () => {
     setStatusBusy(true)
     try {
       const s = await readRuntimePwaStatus()
@@ -84,27 +105,157 @@ export function PwaSettings() {
     }
   }, [pwa])
 
+  const onRefreshStatus = React.useCallback(async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    const timeoutId = setTimeout(() => {
+      setRefreshing(false)
+      toast({
+        variant: "destructive",
+        title: "Unable to refresh PWA status",
+        description: "Browser APIs did not respond within the timeout. Try again.",
+        duration: 5000,
+      })
+      showPageAlert({ tone: "error", title: "Refresh timed out", message: "Browser API did not respond quickly enough.", ttlMs: 5000 })
+    }, 5000)
+    try {
+      await doRefreshStatus()
+      toast({
+        variant: "success",
+        title: "PWA status refreshed",
+        description: "Manifest, service worker and install state are up to date.",
+      })
+      showPageAlert({ tone: "success", title: "Status refreshed successfully", ttlMs: 3200 })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      toast({
+        variant: "destructive",
+        title: "Unable to refresh PWA status",
+        description: msg || "Unexpected error.",
+      })
+      showPageAlert({ tone: "error", title: "Unable to refresh status", message: msg, ttlMs: 5000 })
+    } finally {
+      clearTimeout(timeoutId)
+      setRefreshing(false)
+    }
+  }, [doRefreshStatus, refreshing, showPageAlert, toast])
+
   React.useEffect(() => {
-    void refreshStatus()
-  }, [refreshStatus])
+    void doRefreshStatus()
+  }, [doRefreshStatus])
 
   const patch = (p: Partial<PwaSettingsType>) =>
     setSettings((prev) => ({ ...prev, ...p }))
 
-  const handleSave = () => {
-    updatePwaSettings(settings)
-    setSavedAt(new Date())
+  const handleSave = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 120))
+      updatePwaSettings(settings)
+      const now = new Date()
+      setSavedAt(now)
+      const isLocalOnly = !resolved.runtime
+      if (isLocalOnly) {
+        toast({
+          variant: "warning",
+          title: "PWA settings saved locally",
+          description: "Saved locally. Backend sync will be enabled later.",
+          duration: 5200,
+        })
+        showPageAlert({
+          tone: "warning",
+          title: "Saved locally only",
+          message: "localStorage demo — backend sync not enabled yet.",
+          ttlMs: 5200,
+        })
+      } else {
+        toast({
+          variant: "success",
+          title: "PWA settings saved",
+          description: "Settings are persisted in your browser.",
+        })
+        showPageAlert({ tone: "success", title: "Saved successfully", ttlMs: 3200 })
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      toast({
+        variant: "destructive",
+        title: "Unable to save PWA settings",
+        description: msg || "Unexpected error.",
+      })
+      showPageAlert({ tone: "error", title: "Save failed", message: msg, ttlMs: 5000 })
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleReset = () => {
     const d = resetPwaSettings()
     setSettings(d)
     setSavedAt(new Date())
+    toast({
+      variant: "info",
+      title: "PWA settings reset",
+      description: "Reverted to defaults (local only).",
+    })
   }
 
   const handleInstall = async () => {
-    await pwa.installApp()
-    void refreshStatus()
+    try {
+      const ok = await pwa.installApp()
+      if (pwa.isStandalone) {
+        toast({ variant: "info", title: "App already installed", description: "Nabat SaaS is running in standalone mode." })
+      } else if (ok) {
+        toast({ variant: "success", title: "Installation launched", description: "Follow the browser prompts to install Nabat SaaS." })
+      } else {
+        toast({ variant: "warning", title: "Install prompt unavailable", description: installPromptMissingHint, duration: 6000 })
+      }
+    } catch {
+      toast({ variant: "destructive", title: "Installation failed", description: "Try to install the app via the browser menu instead." })
+    }
+    void doRefreshStatus()
+  }
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return
+    setCheckingUpdate(true)
+    try {
+      const result = await triggerUpdateCheck()
+      switch (result.state) {
+        case "update-available":
+          toast({ variant: "success", title: "Update available", description: "A new version is ready. Apply from the banner above." })
+          showPageAlert({ tone: "info", title: "Update found", message: "A new version is available — use Update now to reload.", ttlMs: 5200 })
+          break
+        case "no-update":
+          toast({ variant: "info", title: "No update available", description: "You are already running the latest version." })
+          showPageAlert({ tone: "info", title: "You’re up to date", message: "No new service worker detected right now.", ttlMs: 3200 })
+          break
+        case "unsupported":
+          toast({ variant: "warning", title: "Service worker unavailable", description: "Updates are not supported in this environment." })
+          break
+        case "error":
+        default:
+          toast({ variant: "destructive", title: "Update check failed", description: result.state === "error" ? result.error : "Unexpected error." })
+          showPageAlert({ tone: "error", title: "Update check failed", message: result.state === "error" ? result.error : "Unexpected error.", ttlMs: 5000 })
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      toast({ variant: "destructive", title: "Update check failed", description: msg })
+      showPageAlert({ tone: "error", title: "Update check failed", message: msg, ttlMs: 5000 })
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
+  const applyUpdate = () => {
+    if (updatePrompt.state !== "prompt" || applyingUpdate) return
+    try {
+      toast({ variant: "info", title: "Applying update", description: "The page will reload to activate the new version." })
+      updatePrompt.apply()
+    } catch {
+      toast({ variant: "destructive", title: "Unable to apply update", description: "Reload the page manually to update." })
+    }
   }
 
   const handlePreviewManifest = async () => {
@@ -162,6 +313,71 @@ export function PwaSettings() {
   return (
     <div className="grid w-full gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(340px,0.9fr)]">
       <div className="flex min-w-0 flex-col gap-4">
+        {updatePrompt.state === "prompt" ? (
+          <div role="region" aria-live="polite" className={cn(
+            "flex flex-wrap items-center gap-3 rounded-md border",
+            "border-sky-500/40 bg-sky-50 text-sky-900",
+            "dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-100",
+            "shadow-sm px-3.5 py-3"
+          )}>
+            <RefreshCcw className="h-4 w-4 shrink-0 animate-spin" />
+            <div className="flex flex-1 flex-col gap-0.5 min-w-0">
+              <div className="text-[13px] font-semibold leading-tight">A new version is available</div>
+              <div className="text-[11.5px] opacity-90">Click Update to reload and activate the latest service worker.</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={dismissUpdate}
+                className="h-8 text-[11px] bg-background/70"
+              >
+                Later
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={applyUpdate}
+                disabled={applyingUpdate}
+                className="h-8 text-[11px]"
+              >
+                {applyingUpdate ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    Reloading…
+                  </>
+                ) : (
+                  <>
+                    <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+                    Update now
+                  </>
+                )}
+              </Button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={dismissUpdate}
+                className="shrink-0 rounded p-1 opacity-80 hover:bg-black/5 dark:hover:bg-white/10 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {pageAlert ? (
+          <PageAlert tone={pageAlert.tone} title={pageAlert.title} message={pageAlert.message} onClose={() => setPageAlert(null)} />
+        ) : null}
+
+        {versionIsDev ? (
+          <PageAlert
+            tone="warning"
+            title="VITE_APP_VERSION is missing"
+            message="Make sure Railway variables expose VITE_APP_VERSION=0.1.0. Currently showing “dev”."
+            onClose={() => setPageAlert(null)}
+          />
+        ) : null}
         <div className="flex flex-wrap items-start gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold leading-none">Progressive Web App</h3>
@@ -295,12 +511,34 @@ export function PwaSettings() {
                 <Smartphone className="mr-1.5 h-3.5 w-3.5" />
                 {pwa.isStandalone ? "Installed" : "Install App"}
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={triggerUpdateCheck} className="h-8 px-2.5 text-[11px]">
-                <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCheckUpdate}
+                disabled={checkingUpdate}
+                className="h-8 px-2.5 text-[11px]"
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+                )}
                 Check for Update
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={refreshStatus} className="h-8 px-2.5 text-[11px]">
-                {statusBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-1.5 h-3.5 w-3.5" />}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRefreshStatus}
+                disabled={refreshing}
+                className="h-8 px-2.5 text-[11px]"
+              >
+                {refreshing ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="mr-1.5 h-3.5 w-3.5" />
+                )}
                 Refresh Status
               </Button>
             </div>
@@ -319,13 +557,17 @@ export function PwaSettings() {
             </code>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={handleReset} className="h-8 px-2.5 text-[11px]">
+            <Button type="button" variant="outline" size="sm" onClick={handleReset} disabled={saving} className="h-8 px-2.5 text-[11px]">
               <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
               Reset
             </Button>
-            <Button type="button" size="sm" onClick={handleSave} className="h-8 px-2.5 text-[11px]">
-              <Save className="mr-1.5 h-3.5 w-3.5" />
-              Save
+            <Button type="button" size="sm" onClick={handleSave} disabled={saving || refreshing} className="h-8 px-2.5 text-[11px]">
+              {saving ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {saving ? "Saving…" : "Save"}
             </Button>
           </div>
         </div>
@@ -369,6 +611,22 @@ export function PwaSettings() {
                   : { label: "No", state: "warn" }
               }
             />
+            {!(pwa.manifestValid === true && (pwa.installPromptAvailable || pwa.isStandalone)) ? (
+              <div className="mt-1 flex flex-col gap-1 rounded-md border border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/25 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                <div className="flex items-start gap-1.5">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="flex-1 leading-snug">
+                    <div className="font-semibold">Install prompt not provided by browser</div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[10.5px] opacity-95">
+                      <li>The app may already be installed in standalone mode.</li>
+                      <li>Delete any old Chrome shortcut “Create shortcut” first, then reinstall from this page.</li>
+                      <li>Try Clear site data (DevTools → Application → Clear storage) then reload.</li>
+                      <li>Manifest / service worker may have just been updated — reload once.</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            ) : null}
             <StatusRow
               label="Standalone mode"
               value={pwa.isStandalone ? { label: "Yes", state: "ok" } : { label: "No", state: "info" }}
@@ -384,8 +642,17 @@ export function PwaSettings() {
             />
             <StatusRow
               label="Current Version"
-              value={{ label: pwa.appVersion ?? status?.currentVersion ?? "dev", state: "info" }}
-              hint={status?.scriptUrl ? `sw: ${status.scriptUrl.split("/").pop() ?? ""}` : undefined}
+              value={{
+                label: pwa.appVersion ?? status?.currentVersion ?? "dev",
+                state: versionIsDev ? "warn" : "info",
+              }}
+              hint={
+                status?.scriptUrl
+                  ? `sw: ${status.scriptUrl.split("/").pop() ?? ""}`
+                  : versionIsDev
+                    ? "VITE_APP_VERSION missing (Railway variables?)"
+                    : undefined
+              }
             />
             {pwa.startUrl ? (
               <StatusRow
@@ -457,6 +724,16 @@ export function PwaSettings() {
                 </div>
               </div>
             ) : null}
+            <div className="flex flex-col gap-1.5 rounded-md border border-border bg-card/40 p-2.5">
+              <div className="px-1 pb-1.5 text-[12px] font-semibold">Persistence</div>
+              <div className="flex items-start gap-2 rounded-md border border-border bg-background/60 px-3 py-2">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <div className="flex-1 min-w-0 text-[10.5px] leading-snug text-muted-foreground">
+                  <span className="font-medium text-foreground">localStorage demo — backend sync not enabled yet.</span>{" "}
+                  Save currently writes browser-local settings only; later this will sync with <code className="rounded bg-muted px-1 py-0.5 text-[9.5px]">/api/saas/pwa-config/</code>.
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -552,12 +829,55 @@ function StatusRow({
           ) : value.state === "err" ? (
             <XCircle className="h-3.5 w-3.5" />
           ) : value.state === "warn" ? (
-            <XCircle className="h-3.5 w-3.5 opacity-0" />
+            <AlertCircle className="h-3.5 w-3.5" />
           ) : null}
           {value.label}
         </span>
       </div>
       {hint && <div className="truncate text-[10px] text-muted-foreground">{hint}</div>}
+    </div>
+  )
+}
+
+const installPromptMissingHint =
+  "Install prompt not provided by browser. This may be because the app is already installed, the old Chrome shortcut must be removed, or manifest/SW just updated."
+
+function PageAlert({
+  tone,
+  title,
+  message,
+  onClose,
+}: {
+  tone: "success" | "error" | "warning" | "info"
+  title: string
+  message?: string
+  onClose: () => void
+}) {
+  const toneClass =
+    tone === "success"
+      ? "border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-100"
+      : tone === "error"
+        ? "border-destructive/60 bg-destructive/10 text-destructive"
+        : tone === "warning"
+          ? "border-amber-500/40 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-100"
+          : "border-sky-500/40 bg-sky-50 text-sky-900 dark:border-sky-500/40 dark:bg-sky-950/50 dark:text-sky-100"
+  const Icon =
+    tone === "success" ? CheckCircle2 : tone === "error" ? XCircle : tone === "warning" ? AlertTriangle : Info
+  return (
+    <div role="status" className={cn("flex items-start gap-2.5 rounded-md border px-3.5 py-3 shadow-sm", toneClass)}>
+      <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="text-[13px] font-semibold leading-tight">{title}</div>
+        {message ? <div className="mt-0.5 text-[11.5px] leading-snug opacity-95">{message}</div> : null}
+      </div>
+      <button
+        type="button"
+        aria-label="Dismiss alert"
+        onClick={onClose}
+        className="shrink-0 rounded p-1 opacity-80 hover:bg-black/5 dark:hover:bg-white/10 hover:opacity-100"
+      >
+        <X className="h-4 w-4" />
+      </button>
     </div>
   )
 }

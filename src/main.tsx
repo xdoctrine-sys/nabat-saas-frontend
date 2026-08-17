@@ -6,6 +6,7 @@ import App from './App.tsx'
 import { PwaProvider } from "@/providers/PwaProvider"
 import { registerSW } from "virtual:pwa-register"
 import { USE_BACKEND_API, API_BASE_URL } from "@/services/api/client"
+import { ToasterProvider } from "@/components/ui/toast"
 
 console.info(
   "Nabat SaaS build",
@@ -19,9 +20,11 @@ console.info(
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <TooltipProvider delayDuration={0}>
-      <PwaProvider register={registerSW}>
-        <App />
-      </PwaProvider>
+      <ToasterProvider>
+        <PwaProvider register={registerSW}>
+          <App />
+        </PwaProvider>
+      </ToasterProvider>
     </TooltipProvider>
   </StrictMode>,
 )

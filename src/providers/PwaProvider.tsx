@@ -4,11 +4,19 @@ export type PwaUpdatePrompt =
   | { state: "idle" }
   | { state: "prompt"; apply: () => void }
 
+export type PwaUpdateCheckResult =
+  | { state: "no-update" }
+  | { state: "update-available"; apply: () => void }
+  | { state: "unsupported" }
+  | { state: "error"; error: string }
+
 interface PwaContextValue {
   updatePrompt: PwaUpdatePrompt
-  triggerUpdateCheck: () => void
+  triggerUpdateCheck: () => Promise<PwaUpdateCheckResult>
+  triggerUpdateCheckFireForget: () => void
   dismiss: () => void
   offlineReady: boolean
+  applyingUpdate: boolean
 }
 
 const PwaContext = React.createContext<PwaContextValue | null>(null)
@@ -47,25 +55,109 @@ export function PwaProvider({ children, register }: PwaProviderProps) {
     state: "idle",
   })
   const [offlineReady, setOfflineReady] = React.useState(false)
+  const [applyingUpdate, setApplyingUpdate] = React.useState(false)
   const regRef = React.useRef<ServiceWorkerRegistration | null>(null)
   const callbacksAttached = React.useRef(false)
 
-  const triggerUpdateCheck = React.useCallback(() => {
-    void (async () => {
-      try {
-        const reg =
-          regRef.current ??
-          ("serviceWorker" in navigator
-            ? await navigator.serviceWorker.getRegistration()
-            : undefined)
-        if (reg && typeof (reg as { update?: () => Promise<unknown> }).update === "function") {
-          await (reg as { update: () => Promise<unknown> }).update()
-        }
-      } catch {
-        /* no-op */
+  const applyNow = React.useCallback(async (): Promise<void> => {
+    try {
+      setApplyingUpdate(true)
+      const reg = regRef.current
+      if (reg?.waiting && typeof reg.waiting.postMessage === "function") {
+        ;(reg.waiting as ServiceWorker).postMessage({ type: "SKIP_WAITING" })
       }
-    })()
+      if (typeof location !== "undefined") {
+        setTimeout(() => {
+          try {
+            location.reload()
+          } catch {
+            /* no-op */
+          }
+        }, 300)
+      }
+    } finally {
+      setApplyingUpdate(false)
+    }
   }, [])
+
+  const triggerUpdateCheck = React.useCallback(async (): Promise<PwaUpdateCheckResult> => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      return { state: "unsupported" }
+    }
+    try {
+      const promptApply = (): PwaUpdateCheckResult => {
+        const apply = () => { void applyNow() }
+        setUpdatePrompt({ state: "prompt", apply })
+        return { state: "update-available", apply }
+      }
+      const reg =
+        regRef.current ??
+        (await (navigator.serviceWorker.getRegistration().catch(() => undefined)))
+      if (!reg) {
+        return { state: "no-update" }
+      }
+      const hadWaiting = !!reg.waiting
+      if (hadWaiting) return promptApply()
+      const startInstalling = reg.installing ?? null
+      let foundInstalling = !!startInstalling
+      let didWaitForInstalling = false
+      if (!foundInstalling && typeof (reg as unknown as { update?: () => Promise<unknown> }).update === "function") {
+        try {
+          await (reg as unknown as { update: () => Promise<unknown> }).update()
+          if (reg.waiting) return promptApply()
+          if (reg.installing) {
+            foundInstalling = true
+            didWaitForInstalling = true
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          return { state: "error", error: msg }
+        }
+      }
+      if (foundInstalling) {
+        const installing = reg.installing ?? startInstalling
+        if (installing) {
+          const waitPromise = new Promise<boolean>((resolve) => {
+            const onState = () => {
+              try {
+                if (installing.state === "installed") {
+                  resolve(!!(reg.active || reg.waiting))
+                  return
+                }
+                if (installing.state === "redundant") {
+                  resolve(false)
+                  return
+                }
+              } catch {
+                resolve(false)
+              }
+            }
+            onState()
+            if (installing.state === "installing") {
+              installing.addEventListener("statechange", onState, { once: false })
+              setTimeout(() => {
+                try { installing.removeEventListener("statechange", onState) } catch { /* no-op */ }
+                resolve(!!(reg.waiting || reg.active))
+              }, didWaitForInstalling ? 10000 : 3000)
+            }
+          })
+          const available = await Promise.race([
+            waitPromise,
+            new Promise<boolean>((r) => setTimeout(() => r(false), 12000)),
+          ])
+          if (available || reg.waiting) return promptApply()
+        }
+      }
+      return { state: "no-update" }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { state: "error", error: msg }
+    }
+  }, [applyNow])
+
+  const triggerUpdateCheckFireForget = React.useCallback(() => {
+    void triggerUpdateCheck()
+  }, [triggerUpdateCheck])
 
   const dismiss = React.useCallback(() => {
     setUpdatePrompt({ state: "idle" })
@@ -99,7 +191,7 @@ export function PwaProvider({ children, register }: PwaProviderProps) {
     const updateFn = register({
       immediate: true,
       onNeedRefresh: () => {
-        setUpdatePrompt({ state: "prompt", apply })
+        setUpdatePrompt({ state: "prompt", apply: () => { void applyNow() } })
       },
       onOfflineReady: () => {
         setOfflineReady(true)
@@ -112,8 +204,15 @@ export function PwaProvider({ children, register }: PwaProviderProps) {
               const installing = registration.installing
               if (!installing) return
               installing.addEventListener("statechange", () => {
-                if (installing.state === "installed" && registration.active) {
-                  setUpdatePrompt({ state: "prompt", apply })
+                if (installing.state === "installed") {
+                  try {
+                    const claimNow = registration.active || registration.waiting
+                    if (claimNow) {
+                      setUpdatePrompt({ state: "prompt", apply: () => { void applyNow() } })
+                    }
+                  } catch {
+                    /* no-op */
+                  }
                 }
               })
             })
@@ -143,9 +242,11 @@ export function PwaProvider({ children, register }: PwaProviderProps) {
       updatePrompt,
       offlineReady,
       triggerUpdateCheck,
+      triggerUpdateCheckFireForget,
       dismiss,
+      applyingUpdate,
     }),
-    [updatePrompt, offlineReady, triggerUpdateCheck, dismiss]
+    [updatePrompt, offlineReady, triggerUpdateCheck, triggerUpdateCheckFireForget, dismiss, applyingUpdate]
   )
 
   return <PwaContext.Provider value={value}>{children}</PwaContext.Provider>
@@ -157,7 +258,9 @@ export function usePwa(): PwaContextValue {
     return {
       updatePrompt: { state: "idle" },
       offlineReady: false,
-      triggerUpdateCheck: () => {},
+      applyingUpdate: false,
+      triggerUpdateCheck: async () => ({ state: "unsupported" }),
+      triggerUpdateCheckFireForget: () => {},
       dismiss: () => {},
     }
   }
