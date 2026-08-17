@@ -27,6 +27,35 @@ export function AppLayout({ children }: { children: ReactNode }) {
     location.pathname.startsWith("/delivery")
   const sidebarWidth = showSecondarySidebar ? "337px" : undefined
 
+  const pageInfo: { title: string; subtitle: string | null } = (() => {
+    if (location.pathname.startsWith("/settings")) {
+      return {
+        title: "Settings",
+        subtitle:
+          "Configure Invoice, PWA, Notifications and WhatsApp Business.",
+      }
+    }
+    if (location.pathname.startsWith("/orders")) {
+      if (/\/orders\/[^/]+/.test(location.pathname)) {
+        return { title: "Order Details", subtitle: null }
+      }
+      return {
+        title: "Orders",
+        subtitle: "Create and manage customer orders.",
+      }
+    }
+    if (location.pathname.startsWith("/delivery")) {
+      return {
+        title: "Delivery",
+        subtitle: "Track and update deliveries and driver assignments.",
+      }
+    }
+    if (location.pathname === "/") {
+      return { title: "Home", subtitle: "Nabat SaaS dashboard overview." }
+    }
+    return { title: "Home", subtitle: null }
+  })()
+
   return (
     <SidebarProvider
       className="h-screen w-full overflow-hidden"
@@ -44,24 +73,28 @@ export function AppLayout({ children }: { children: ReactNode }) {
     >
       <AppSidebar showSecondarySidebar={showSecondarySidebar} />
       <SidebarInset className="h-screen overflow-hidden">
-        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4">
-          <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="mr-2 h-4" />
-          <Breadcrumb>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbPage>
-                  {location.pathname.startsWith("/settings")
-                    ? "Settings"
-                    : location.pathname.startsWith("/delivery")
-                      ? "Delivery"
-                      : location.pathname.startsWith("/orders")
-                        ? "Orders"
-                        : "Home"}
-                </BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+        <header className="flex shrink-0 flex-col gap-1 border-b px-4 py-2.5 sm:py-3">
+          <div className="flex w-full items-center gap-2">
+            <SidebarTrigger className="-ml-1" />
+            <Separator orientation="vertical" className="mr-1 h-4" />
+            <div className="flex min-w-0 flex-1 flex-col justify-center">
+              <div className="truncate text-[15px] font-semibold leading-tight text-foreground">
+                {pageInfo.title}
+              </div>
+              {pageInfo.subtitle ? (
+                <div className="truncate text-[11.5px] leading-tight text-muted-foreground">
+                  {pageInfo.subtitle}
+                </div>
+              ) : null}
+            </div>
+            <Breadcrumb className="hidden sm:block">
+              <BreadcrumbList>
+                <BreadcrumbItem>
+                  <BreadcrumbPage>{pageInfo.title}</BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+          </div>
         </header>
         {showUpdateBanner && (
           <div className="flex items-center gap-3 border-b border-amber-200/60 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200">
@@ -102,7 +135,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </span>
           </div>
         )}
-        <main className="flex flex-1 flex-col gap-4 p-4 overflow-y-auto md:gap-6 md:p-6">
+        <main className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-3 md:px-5 md:py-4">
           {children}
         </main>
       </SidebarInset>

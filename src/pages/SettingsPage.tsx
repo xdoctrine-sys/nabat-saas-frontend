@@ -79,18 +79,7 @@ export function SettingsPage() {
 
   if (isMobile) {
     return (
-      <div className="flex h-full min-h-0 w-full flex-col gap-3 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-            <FileText className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold leading-tight">Settings</div>
-            <div className="truncate text-[11px] text-muted-foreground">
-              Configure Nabat SaaS frontend behaviour.
-            </div>
-          </div>
-        </div>
+      <div className="flex h-full min-h-0 w-full flex-col gap-3 px-1 py-1">
         <Tabs value={tab} onValueChange={(v) => setTabSafe(v as SettingsTabId)} className="flex h-full min-h-0 w-full flex-1 flex-col">
           <TabsList className="grid w-full grid-cols-4">
             {tabs.map((t) => (
@@ -122,18 +111,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col px-5 py-4">
-      <div className="mb-4 flex items-start gap-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-          <FileText className="h-4.5 w-4.5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-base font-semibold leading-tight">Settings</div>
-          <div className="mt-0.5 text-[12px] text-muted-foreground">
-            Configure Invoice, PWA, Notifications and WhatsApp Business. Demo frontend storage. Backend integration (Django) will replace these stores later.
-          </div>
-        </div>
-      </div>
+    <div className="flex h-full min-h-0 w-full flex-col">
       <Tabs
         value={tab}
         onValueChange={(v) => setTabSafe(v as SettingsTabId)}
