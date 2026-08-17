@@ -86,6 +86,13 @@ export interface BackendProductsResult {
   error?: BackendFetchError | null
   /** Unique raw category values observed in the backend products (if backend). */
   rawCategories: Array<{ key: string; label: string; count: number }>
+  /** Pagination info when loading from backend. */
+  pagination?: {
+    page: number
+    pageSize: number
+    count: number | null
+    hasNext: boolean
+  } | null
 }
 
 function pickProductName(p: ApiStaffProduct): string {
@@ -240,30 +247,45 @@ export async function fetchProducts(
   params: { search?: string; page?: number; page_size?: number } = {},
   notify?: (title: string, message: string, variant?: "default" | "destructive") => void
 ): Promise<BackendProductsResult> {
+  const page = params.page ?? 1
+  const pageSize = params.page_size ?? 20
   if (!USE_BACKEND_API) {
     return {
       kind: "demo",
       products: DEMO_PRODUCTS.slice(),
       error: null,
       rawCategories: PRODUCT_CATEGORIES_FROM_DEMO,
+      pagination: {
+        page,
+        pageSize,
+        count: DEMO_PRODUCTS.length,
+        hasNext: false,
+      },
     }
   }
   try {
     const query: Record<string, string | number> = {}
     if (params.search) query.search = params.search
-    if (params.page) query.page = params.page
-    if (params.page_size) query.page_size = params.page_size
+    query.page = page
+    query.page_size = pageSize
     const resp = await apiFetch<unknown>("/products/", {
       method: "GET",
       query,
     })
     let results: ApiStaffProduct[] = []
+    let count: number | null = null
+    let nextPresent = false
     if (isPaginated<ApiStaffProduct>(resp)) {
       results = resp.results
+      count = typeof (resp as any).count === "number" ? (resp as any).count : null
+      nextPresent = !!(resp as any).next || !!(resp as any).hasNext || !!(resp as any).has_more
     } else if (Array.isArray(resp)) {
       results = resp as ApiStaffProduct[]
+      count = results.length
     } else if (resp && typeof resp === "object" && Array.isArray((resp as any).data)) {
       results = (resp as any).data
+      if (typeof (resp as any).count === "number") count = (resp as any).count
+      nextPresent = !!(resp as any).next || !!(resp as any).hasNext || !!(resp as any).has_more
     }
     if (!results.length) {
       return {
@@ -271,17 +293,27 @@ export async function fetchProducts(
         products: [],
         error: null,
         rawCategories: [],
+        pagination: { page, pageSize, count: count ?? 0, hasNext: false },
       }
     }
     const rawCategories = buildRawCategoryBuckets(results)
     const mapped = results
       .filter((p) => p.is_active !== false)
       .map(mapApiProductToProductOption)
+    let hasNext: boolean
+    if (count != null) {
+      hasNext = page * pageSize < count
+    } else if (nextPresent) {
+      hasNext = true
+    } else {
+      hasNext = mapped.length === pageSize
+    }
     return {
       kind: "backend",
       products: mapped,
       error: null,
       rawCategories,
+      pagination: { page, pageSize, count, hasNext },
     }
   } catch (err) {
     const errObj: BackendFetchError = {

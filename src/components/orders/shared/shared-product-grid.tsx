@@ -1,5 +1,6 @@
 import * as React from "react"
-import { Search } from "lucide-react"
+import { Search, Loader2, RefreshCw } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { DemoProduct, ProductCategory } from "@/data/demo-products"
 import {
@@ -45,6 +46,13 @@ export interface SharedProductGridProps {
   emptyDescription?: string
   filterOptions?: ProductFilterOption[]
   loading?: boolean
+  loadingMore?: boolean
+  hasNextPage?: boolean
+  onLoadMore?: () => void
+  loadMoreError?: string | null
+  onRetryLoadMore?: () => void
+  footerExtra?: React.ReactNode
+  scrollPaddingBottom?: string
 }
 
 function buildClassForCols(cols: ProductGridColumns): string {
@@ -79,6 +87,13 @@ export function SharedProductGrid({
   columns: columnsProp,
   onColumnsChange: onColumnsChangeProp,
   loading = false,
+  loadingMore = false,
+  hasNextPage = false,
+  onLoadMore,
+  loadMoreError = null,
+  onRetryLoadMore,
+  footerExtra = null,
+  scrollPaddingBottom,
 }: SharedProductGridProps) {
   const [internalCat, setInternalCat] = React.useState<"all" | ProductCategory>("all")
   const [internalQuery, setInternalQuery] = React.useState("")
@@ -221,6 +236,53 @@ export function SharedProductGrid({
             ))}
           </div>
         )}
+        {(!loading || loadingMore) && filtered.length > 0 ? (
+          <div
+            className={cn(
+              "flex shrink-0 flex-col items-center gap-2 px-3 pb-3 md:px-4 md:pb-4 pt-1",
+              scrollPaddingBottom ? undefined : "pb-5 md:pb-6"
+            )}
+            style={scrollPaddingBottom ? { paddingBottom: scrollPaddingBottom } : undefined}
+          >
+            {loadMoreError ? (
+              <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                <span className="truncate max-w-xs">{loadMoreError}</span>
+                {onRetryLoadMore ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onRetryLoadMore}
+                    className="h-7 gap-1 shrink-0 text-[11px]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </Button>
+                ) : null}
+              </div>
+            ) : loadingMore ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Loading more products…
+              </div>
+            ) : hasNextPage ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onLoadMore}
+                className="h-9 gap-1.5 rounded-lg text-xs"
+              >
+                Load more
+              </Button>
+            ) : (
+              filtered.length > 0 ? (
+                <div className="text-[11px] text-muted-foreground">All products loaded</div>
+              ) : null
+            )}
+            {footerExtra}
+          </div>
+        ) : null}
       </ScrollArea>
     </div>
   )

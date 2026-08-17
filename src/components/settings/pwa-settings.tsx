@@ -23,6 +23,7 @@ import {
   type RuntimePwaStatus,
 } from "@/settings/pwa-settings"
 import { usePwa } from "@/providers/PwaProvider"
+import { usePwaInstall } from "@/hooks/use-pwa-install"
 
 type BeforeInstallPromptEvent = WindowEventMap["beforeinstallprompt"] | null
 
@@ -42,41 +43,25 @@ export function PwaSettings() {
   const [savedAt, setSavedAt] = React.useState<Date | null>(null)
   const [status, setStatus] = React.useState<RuntimePwaStatus | null>(null)
   const [statusBusy, setStatusBusy] = React.useState(false)
-  const [installPrompt, setInstallPrompt] = React.useState<BeforeInstallPromptEvent>(null)
   const [manifestText, setManifestText] = React.useState<string | null>(null)
   const [showManifest, setShowManifest] = React.useState(false)
 
   const { triggerUpdateCheck } = usePwa()
+  const pwa = usePwaInstall()
 
   const refreshStatus = React.useCallback(async () => {
     setStatusBusy(true)
     try {
       const s = await readRuntimePwaStatus()
       setStatus(s)
+      await pwa.refreshStatus()
     } finally {
       setStatusBusy(false)
     }
-  }, [])
+  }, [pwa])
 
   React.useEffect(() => {
     void refreshStatus()
-  }, [refreshStatus])
-
-  React.useEffect(() => {
-    if (typeof window === "undefined") return
-    const handler = (ev: WindowEventMap["beforeinstallprompt"]) => {
-      ev.preventDefault()
-      ;(window as { __nabatBeforeInstallPromptEvent?: BeforeInstallPromptEvent }).__nabatBeforeInstallPromptEvent =
-        ev
-      setInstallPrompt(ev)
-      void refreshStatus()
-    }
-    const existing = (window as { __nabatBeforeInstallPromptEvent?: BeforeInstallPromptEvent }).__nabatBeforeInstallPromptEvent ?? null
-    if (existing) setInstallPrompt(existing)
-    window.addEventListener("beforeinstallprompt", handler)
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handler)
-    }
   }, [refreshStatus])
 
   const patch = (p: Partial<PwaSettingsType>) =>
@@ -94,18 +79,8 @@ export function PwaSettings() {
   }
 
   const handleInstall = async () => {
-    if (!installPrompt) return
-    try {
-      await (installPrompt as WindowEventMap["beforeinstallprompt"]).prompt()
-      void refreshStatus()
-    } catch {
-      /* no-op */
-    } finally {
-      setInstallPrompt(null)
-      if (typeof window !== "undefined") {
-        delete (window as { __nabatBeforeInstallPromptEvent?: unknown }).__nabatBeforeInstallPromptEvent
-      }
-    }
+    await pwa.installApp()
+    void refreshStatus()
   }
 
   const handlePreviewManifest = async () => {
@@ -289,12 +264,12 @@ export function PwaSettings() {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!installPrompt}
+                disabled={!pwa.installPromptAvailable || pwa.isStandalone}
                 onClick={handleInstall}
                 className="h-8 px-2.5 text-[11px]"
               >
                 <Smartphone className="mr-1.5 h-3.5 w-3.5" />
-                Install App
+                {pwa.isStandalone ? "Installed" : "Install App"}
               </Button>
               <Button type="button" variant="outline" size="sm" onClick={triggerUpdateCheck} className="h-8 px-2.5 text-[11px]">
                 <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
@@ -342,54 +317,58 @@ export function PwaSettings() {
             <StatusRow
               label="Service Worker"
               value={
-                !status
-                  ? { label: "Checking…", state: "warn" }
-                  : status.serviceWorker === "installed"
-                    ? { label: "Installed", state: "ok" }
-                    : status.serviceWorker === "not-installed"
+                pwa.serviceWorkerState === "active"
+                  ? { label: "Installed", state: "ok" }
+                  : pwa.serviceWorkerState === "installing" || pwa.serviceWorkerState === "waiting"
+                    ? { label: pwa.serviceWorkerState, state: "warn" }
+                    : pwa.serviceWorkerState === "not-installed"
                       ? { label: "Not installed", state: "warn" }
                       : { label: "Unsupported", state: "err" }
               }
-              hint={status?.scope ? `scope: ${status.scope}` : undefined}
+              hint={pwa.scope ? `scope: ${pwa.scope}` : status?.scope ? `scope: ${status.scope}` : undefined}
             />
             <StatusRow
               label="Manifest"
               value={
-                !status
-                  ? { label: "Checking…", state: "warn" }
-                  : status.manifest === "valid"
-                    ? { label: "Valid", state: "ok" }
-                    : status.manifest === "invalid"
-                      ? { label: "Invalid", state: "err" }
-                      : status.manifest === "not-applied"
-                        ? { label: "Not applied", state: "warn" }
-                        : { label: "Unsupported", state: "err" }
+                pwa.manifestValid === true
+                  ? { label: "Valid", state: "ok" }
+                  : pwa.manifestValid === false
+                    ? { label: "Invalid", state: "err" }
+                    : { label: "Checking…", state: "warn" }
               }
             />
             <StatusRow
               label="Installable"
               value={
-                !status
-                  ? { label: "Checking…", state: "warn" }
-                  : status.installable
-                    ? { label: "Yes", state: "ok" }
-                    : { label: "No", state: "warn" }
+                pwa.manifestValid === true && (pwa.installPromptAvailable || pwa.isStandalone)
+                  ? { label: "Yes", state: "ok" }
+                  : { label: "No", state: "warn" }
               }
+            />
+            <StatusRow
+              label="Standalone mode"
+              value={pwa.isStandalone ? { label: "Yes", state: "ok" } : { label: "No", state: "info" }}
             />
             <StatusRow
               label="Install prompt"
               value={
-                installPrompt
+                pwa.installPromptAvailable
                   ? { label: "Available", state: "ok" }
-                  : { label: "Not provided by browser", state: "warn" }
+                  : { label: "Install prompt not provided by browser", state: "warn" }
               }
               hint="Only browsers that support native install flows fire this event."
             />
             <StatusRow
               label="Current Version"
-              value={{ label: status?.currentVersion ?? (typeof __NABAT_APP_VERSION__ === "string" ? __NABAT_APP_VERSION__ : "—"), state: "info" }}
+              value={{ label: pwa.appVersion ?? status?.currentVersion ?? "dev", state: "info" }}
               hint={status?.scriptUrl ? `sw: ${status.scriptUrl.split("/").pop() ?? ""}` : undefined}
             />
+            {pwa.startUrl ? (
+              <StatusRow
+                label="Start URL"
+                value={{ label: pwa.startUrl, state: "info" }}
+              />
+            ) : null}
           </div>
         </div>
 
@@ -406,7 +385,7 @@ export function PwaSettings() {
             <EnvBadge name="VITE_PWA_BG_COLOR" value={settings.backgroundColor} />
             <EnvBadge name="VITE_PWA_START_URL" value={settings.startUrl} />
             <EnvBadge name="VITE_PWA_DISPLAY" value={settings.displayMode} />
-            <EnvBadge name="VITE_PWA_VERSION" value={status?.currentVersion ?? (typeof __NABAT_APP_VERSION__ === "string" ? __NABAT_APP_VERSION__ : "dev")} />
+            <EnvBadge name="VITE_PWA_VERSION" value={pwa.appVersion ?? status?.currentVersion ?? "dev"} />
           </div>
         </div>
       </div>

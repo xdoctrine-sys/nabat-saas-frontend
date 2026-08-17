@@ -428,6 +428,9 @@ export function RecentOrders({
           onInteractOutside={(e) => {
             e.preventDefault()
           }}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+          }}
           style={{ backgroundColor: "var(--background)", color: "var(--foreground)" }}
         >
           <CreateOrderWizard

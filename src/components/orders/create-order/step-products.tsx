@@ -33,7 +33,7 @@ export interface PosViewProps {
 const uid = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
-const PRODUCTS_PAGE_SIZE = 50
+const PRODUCTS_PAGE_SIZE = 20
 
 function hasStoredToken(): boolean {
   try {
@@ -70,6 +70,26 @@ function buildCategoryFilterOptions(
   ]
 }
 
+function mergeRawCategories(
+  a: BackendProductsResult["rawCategories"],
+  b: BackendProductsResult["rawCategories"]
+): BackendProductsResult["rawCategories"] {
+  if (!a || a.length === 0) return b ?? []
+  if (!b || b.length === 0) return a ?? []
+  const acc = new Map<string, { key: string; label: string; count: number }>()
+  for (const c of a) acc.set(c.key, { ...c })
+  for (const c of b) {
+    const prev = acc.get(c.key)
+    if (prev) {
+      if (!prev.label && c.label) prev.label = c.label
+      prev.count = Math.max(prev.count, c.count)
+    } else {
+      acc.set(c.key, { ...c })
+    }
+  }
+  return Array.from(acc.values()).sort((x, y) => y.count - x.count)
+}
+
 function normalizeProductCategoryForBackendBuckets(
   p: DemoProduct,
   rawKeys: string[]
@@ -94,12 +114,18 @@ export function PosView({
   const [category, setCategory] = React.useState<"all" | ProductCategory>("all")
   const [drawerOpen, setDrawerOpen] = React.useState(false)
   const [productsList, setProductsList] = React.useState<DemoProduct[]>([])
-  const [productsLoading, setProductsLoading] = React.useState<boolean>(USE_BACKEND_API)
+  const [loadingInitial, setLoadingInitial] = React.useState<boolean>(USE_BACKEND_API)
+  const [loadingMore, setLoadingMore] = React.useState<boolean>(false)
   const [productsError, setProductsError] = React.useState<string | null>(null)
   const [productsLoadNonce, setProductsLoadNonce] = React.useState(0)
   const [backendResult, setBackendResult] = React.useState<BackendProductsResult | null>(null)
+  const [hasNext, setHasNext] = React.useState<boolean>(false)
+  const [page, setPage] = React.useState<number>(1)
+  const pageRef = React.useRef<number>(1)
+  const loadMoreErrorRef = React.useRef<string | null>(null)
+  const [loadMoreError, setLoadMoreError] = React.useState<string | null>(null)
 
-  React.useEffect(() => {
+  const loadPage = React.useCallback(async (targetPage: number, mode: "replace" | "append") => {
     if (!USE_BACKEND_API) {
       const demoResult: BackendProductsResult = {
         kind: "demo",
@@ -114,54 +140,130 @@ export function PosView({
             count: DEMO_PRODUCTS.filter((p) => p.category === "plant_with_pot").length,
           },
         ],
+        pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: DEMO_PRODUCTS.length, hasNext: false },
       }
-      setBackendResult(demoResult)
-      setProductsList(demoResult.products)
-      setProductsLoading(false)
+      if (mode === "replace") {
+        setBackendResult(demoResult)
+        setProductsList(demoResult.products)
+        setLoadingInitial(false)
+        setLoadingMore(false)
+        setHasNext(false)
+        setPage(1)
+        pageRef.current = 1
+      } else {
+        setHasNext(false)
+        setLoadingMore(false)
+      }
       setProductsError(null)
+      setLoadMoreError(null)
+      loadMoreErrorRef.current = null
       return
     }
     if (!hasStoredToken()) {
-      setBackendResult({
+      const empty: BackendProductsResult = {
         kind: "backend",
         products: [],
         error: { message: "Login required to load products from the backend." },
         rawCategories: [],
-      })
-      setProductsList([])
-      setProductsError("Login required to load products from the backend.")
-      setProductsLoading(false)
+        pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
+      }
+      if (mode === "replace") {
+        setBackendResult(empty)
+        setProductsList([])
+        setProductsError("Login required to load products from the backend.")
+        setLoadingInitial(false)
+        setHasNext(false)
+        setPage(1)
+        pageRef.current = 1
+      } else {
+        setLoadingMore(false)
+      }
       return
     }
     let cancelled = false
-    setProductsLoading(true)
-    setProductsError(null)
-    ;(async () => {
-      try {
-        const result = await fetchProducts({ page: 1, page_size: PRODUCTS_PAGE_SIZE })
-        if (cancelled) return
+    if (mode === "replace") {
+      setLoadingInitial(true)
+      setProductsError(null)
+    } else {
+      setLoadingMore(true)
+      setLoadMoreError(null)
+      loadMoreErrorRef.current = null
+    }
+    try {
+      const result = await fetchProducts({ page: targetPage, page_size: PRODUCTS_PAGE_SIZE })
+      if (cancelled) return
+      const pg = result.pagination
+      if (mode === "replace") {
         setBackendResult(result)
         setProductsList(result.products ?? [])
         setProductsError(null)
-      } catch (err) {
-        if (cancelled) return
-        const msg = err instanceof Error ? err.message : String(err)
+        setHasNext(!!pg?.hasNext ?? false)
+        setPage(targetPage)
+        pageRef.current = targetPage
+      } else {
+        setProductsList((prev) => {
+          const seenIds = new Set(prev.map((p) => p.id))
+          const merged = prev.slice()
+          for (const np of result.products ?? []) {
+            if (!seenIds.has(np.id)) merged.push(np)
+          }
+          const updated: BackendProductsResult = backendResult
+            ? {
+                ...backendResult,
+                products: merged,
+                rawCategories: mergeRawCategories(backendResult.rawCategories, result.rawCategories),
+                pagination: result.pagination,
+              }
+            : result
+          setBackendResult(updated)
+          return merged
+        })
+        setHasNext(!!pg?.hasNext ?? false)
+        setPage(targetPage)
+        pageRef.current = targetPage
+      }
+    } catch (err) {
+      if (cancelled) return
+      const msg = err instanceof Error ? err.message : String(err)
+      if (mode === "replace") {
         setProductsError(msg)
         setBackendResult({
           kind: "backend",
           products: [],
           error: { message: msg },
           rawCategories: [],
+          pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
         })
         setProductsList([])
-      } finally {
-        if (!cancelled) setProductsLoading(false)
+        setHasNext(false)
+      } else {
+        setLoadMoreError(msg)
+        loadMoreErrorRef.current = msg
       }
-    })()
+    } finally {
+      if (cancelled) return
+      if (mode === "replace") setLoadingInitial(false)
+      else setLoadingMore(false)
+    }
     return () => {
       cancelled = true
     }
-  }, [productsLoadNonce])
+  }, [backendResult])
+
+  React.useEffect(() => {
+    void loadPage(1, "replace")
+  }, [productsLoadNonce, loadPage])
+
+  const onLoadMore = React.useCallback(() => {
+    if (loadingInitial || loadingMore || !hasNext) return
+    const nextPage = Math.max(pageRef.current + 1, 2)
+    void loadPage(nextPage, "append")
+  }, [loadingInitial, loadingMore, hasNext, loadPage])
+
+  const retryLoadMore = React.useCallback(() => {
+    const nextPage = pageRef.current + 1
+    void loadPage(nextPage, "append")
+  }, [loadPage])
 
   React.useEffect(() => {
     setCategory("all")
@@ -209,9 +311,9 @@ export function PosView({
   )
 
   return (
-    <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background lg:flex-row">
+    <div className="relative flex h-full w-full flex-1 min-h-0 flex-col bg-background lg:flex-row overflow-hidden">
       <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
-        {productsError && !productsLoading ? (
+        {productsError && !loadingInitial ? (
           <div className="flex items-center gap-3 border-b px-4 py-3 bg-destructive/10">
             <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
             <div className="flex-1 text-xs text-destructive min-w-0 truncate">
@@ -249,7 +351,12 @@ export function PosView({
           onColumnsChange={onGridColumnsChange}
           filterOptions={filterOptions}
           products={productsList}
-          loading={productsLoading}
+          loading={loadingInitial}
+          loadingMore={loadingMore}
+          hasNextPage={hasNext}
+          onLoadMore={onLoadMore}
+          loadMoreError={loadMoreError}
+          onRetryLoadMore={retryLoadMore}
           onAdd={addProduct}
           showSearch={false}
           showColumnControl={false}
@@ -260,6 +367,7 @@ export function PosView({
               : "No product matches your filters."
           }
           className="flex-1 min-h-0"
+          scrollPaddingBottom="40px"
         />
       </div>
 

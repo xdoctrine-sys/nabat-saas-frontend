@@ -41,7 +41,7 @@ export function CreateOrderWizard({ onClose, onOrderCreated }: CreateOrderWizard
   )
 
   return (
-    <div className="flex h-full w-full min-h-0 flex-col bg-background text-foreground">
+    <div className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-background text-foreground" style={{ height: "100dvh", maxHeight: "100dvh" }}>
       <CreateOrderHeader
         onClose={onClose}
         query={productQuery}
