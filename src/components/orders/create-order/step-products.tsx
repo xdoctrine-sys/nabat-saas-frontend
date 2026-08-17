@@ -122,152 +122,186 @@ export function PosView({
   const [hasNext, setHasNext] = React.useState<boolean>(false)
   const [page, setPage] = React.useState<number>(1)
   const pageRef = React.useRef<number>(1)
+  const backendResultRef = React.useRef<BackendProductsResult | null>(null)
+  const loadingRef = React.useRef<boolean>(false)
+  const didLoadInitialRef = React.useRef<boolean>(false)
   const loadMoreErrorRef = React.useRef<string | null>(null)
   const [loadMoreError, setLoadMoreError] = React.useState<string | null>(null)
 
-  const loadPage = React.useCallback(async (targetPage: number, mode: "replace" | "append") => {
-    if (!USE_BACKEND_API) {
-      const demoResult: BackendProductsResult = {
-        kind: "demo",
-        products: DEMO_PRODUCTS.slice(),
-        error: null,
-        rawCategories: [
-          { key: "plant", label: "Plants Only", count: DEMO_PRODUCTS.filter((p) => p.category === "plant").length },
-          { key: "pot", label: "Pots", count: DEMO_PRODUCTS.filter((p) => p.category === "pot").length },
-          {
-            key: "plant_with_pot",
-            label: "Plants with Pots",
-            count: DEMO_PRODUCTS.filter((p) => p.category === "plant_with_pot").length,
-          },
-        ],
-        pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: DEMO_PRODUCTS.length, hasNext: false },
-      }
-      if (mode === "replace") {
-        setBackendResult(demoResult)
-        setProductsList(demoResult.products)
-        setLoadingInitial(false)
-        setLoadingMore(false)
-        setHasNext(false)
-        setPage(1)
-        pageRef.current = 1
-      } else {
-        setHasNext(false)
-        setLoadingMore(false)
-      }
-      setProductsError(null)
-      setLoadMoreError(null)
-      loadMoreErrorRef.current = null
-      return
-    }
-    if (!hasStoredToken()) {
-      const empty: BackendProductsResult = {
-        kind: "backend",
-        products: [],
-        error: { message: "Login required to load products from the backend." },
-        rawCategories: [],
-        pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
-      }
-      if (mode === "replace") {
-        setBackendResult(empty)
-        setProductsList([])
-        setProductsError("Login required to load products from the backend.")
-        setLoadingInitial(false)
-        setHasNext(false)
-        setPage(1)
-        pageRef.current = 1
-      } else {
-        setLoadingMore(false)
-      }
-      return
-    }
-    let cancelled = false
-    if (mode === "replace") {
-      setLoadingInitial(true)
-      setProductsError(null)
-    } else {
-      setLoadingMore(true)
-      setLoadMoreError(null)
-      loadMoreErrorRef.current = null
-    }
-    try {
-      const result = await fetchProducts({ page: targetPage, page_size: PRODUCTS_PAGE_SIZE })
-      if (cancelled) return
-      const pg = result.pagination
-      if (mode === "replace") {
-        setBackendResult(result)
-        setProductsList(result.products ?? [])
-        setProductsError(null)
-        setHasNext(!!pg?.hasNext ?? false)
-        setPage(targetPage)
-        pageRef.current = targetPage
-      } else {
-        setProductsList((prev) => {
-          const seenIds = new Set(prev.map((p) => p.id))
-          const merged = prev.slice()
-          for (const np of result.products ?? []) {
-            if (!seenIds.has(np.id)) merged.push(np)
-          }
-          const updated: BackendProductsResult = backendResult
-            ? {
-                ...backendResult,
-                products: merged,
-                rawCategories: mergeRawCategories(backendResult.rawCategories, result.rawCategories),
-                pagination: result.pagination,
-              }
-            : result
-          setBackendResult(updated)
-          return merged
-        })
-        setHasNext(!!pg?.hasNext ?? false)
-        setPage(targetPage)
-        pageRef.current = targetPage
-      }
-    } catch (err) {
-      if (cancelled) return
-      const msg = err instanceof Error ? err.message : String(err)
-      if (mode === "replace") {
-        setProductsError(msg)
-        setBackendResult({
-          kind: "backend",
-          products: [],
-          error: { message: msg },
-          rawCategories: [],
-          pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
-        })
-        setProductsList([])
-        setHasNext(false)
-      } else {
-        setLoadMoreError(msg)
-        loadMoreErrorRef.current = msg
-      }
-    } finally {
-      if (cancelled) return
-      if (mode === "replace") setLoadingInitial(false)
-      else setLoadingMore(false)
-    }
-    return () => {
-      cancelled = true
-    }
+  React.useEffect(() => {
+    backendResultRef.current = backendResult
   }, [backendResult])
 
+  const loadPage = React.useCallback(async (targetPage: number, mode: "replace" | "append") => {
+    if (loadingRef.current) return
+    loadingRef.current = true
+    try {
+      console.info("[ProductsStep] fetch page", { page: targetPage, mode })
+      if (!USE_BACKEND_API) {
+        const demoResult: BackendProductsResult = {
+          kind: "demo",
+          products: DEMO_PRODUCTS.slice(),
+          error: null,
+          rawCategories: [
+            { key: "plant", label: "Plants Only", count: DEMO_PRODUCTS.filter((p) => p.category === "plant").length },
+            { key: "pot", label: "Pots", count: DEMO_PRODUCTS.filter((p) => p.category === "pot").length },
+            {
+              key: "plant_with_pot",
+              label: "Plants with Pots",
+              count: DEMO_PRODUCTS.filter((p) => p.category === "plant_with_pot").length,
+            },
+          ],
+          pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: DEMO_PRODUCTS.length, hasNext: false },
+        }
+        if (mode === "replace") {
+          setBackendResult(demoResult)
+          backendResultRef.current = demoResult
+          setProductsList(demoResult.products)
+          setLoadingInitial(false)
+          setLoadingMore(false)
+          setHasNext(false)
+          setPage(1)
+          pageRef.current = 1
+        } else {
+          setHasNext(false)
+          setLoadingMore(false)
+        }
+        setProductsError(null)
+        setLoadMoreError(null)
+        loadMoreErrorRef.current = null
+        console.info("[ProductsStep] success", { page: targetPage, mode, count: demoResult.products.length, hasNext: false })
+        return
+      }
+      if (!hasStoredToken()) {
+        const empty: BackendProductsResult = {
+          kind: "backend",
+          products: [],
+          error: { message: "Login required to load products from the backend." },
+          rawCategories: [],
+          pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
+        }
+        if (mode === "replace") {
+          setBackendResult(empty)
+          backendResultRef.current = empty
+          setProductsList([])
+          setProductsError("Login required to load products from the backend.")
+          setLoadingInitial(false)
+          setHasNext(false)
+          setPage(1)
+          pageRef.current = 1
+        } else {
+          setLoadingMore(false)
+        }
+        console.warn("[ProductsStep] skipped — no token", { page: targetPage, mode })
+        return
+      }
+      if (mode === "replace") {
+        setLoadingInitial(true)
+        setProductsError(null)
+      } else {
+        setLoadingMore(true)
+        setLoadMoreError(null)
+        loadMoreErrorRef.current = null
+      }
+      try {
+        const result = await fetchProducts({ page: targetPage, page_size: PRODUCTS_PAGE_SIZE })
+        const pg = result.pagination
+        if (mode === "replace") {
+          setBackendResult(result)
+          backendResultRef.current = result
+          setProductsList(result.products ?? [])
+          setProductsError(null)
+          setHasNext(!!pg?.hasNext ?? false)
+          setPage(targetPage)
+          pageRef.current = targetPage
+        } else {
+          setProductsList((prev) => {
+            const seenIds = new Set(prev.map((p) => p.id))
+            const merged = prev.slice()
+            for (const np of result.products ?? []) {
+              if (!seenIds.has(np.id)) merged.push(np)
+            }
+            const prevBR = backendResultRef.current
+            const updated: BackendProductsResult = prevBR
+              ? {
+                  ...prevBR,
+                  products: merged,
+                  rawCategories: mergeRawCategories(prevBR.rawCategories, result.rawCategories),
+                  pagination: result.pagination,
+                }
+              : result
+            setBackendResult(updated)
+            backendResultRef.current = updated
+            return merged
+          })
+          setHasNext(!!pg?.hasNext ?? false)
+          setPage(targetPage)
+          pageRef.current = targetPage
+        }
+        console.info("[ProductsStep] success", { page: targetPage, mode, count: (result.products ?? []).length, hasNext: !!pg?.hasNext })
+      } catch (err) {
+        console.error("[ProductsStep] failed", err)
+        const msg = err instanceof Error ? err.message : String(err)
+        if (mode === "replace") {
+          setProductsError(msg)
+          const empty: BackendProductsResult = {
+            kind: "backend",
+            products: [],
+            error: { message: msg },
+            rawCategories: [],
+            pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
+          }
+          setBackendResult(empty)
+          backendResultRef.current = empty
+          setProductsList([])
+          setHasNext(false)
+        } else {
+          setLoadMoreError(msg)
+          loadMoreErrorRef.current = msg
+        }
+      } finally {
+        if (mode === "replace") setLoadingInitial(false)
+        else setLoadingMore(false)
+      }
+    } finally {
+      loadingRef.current = false
+    }
+  }, [])
+
   React.useEffect(() => {
+    console.info("[ProductsStep] render", {
+      productsCount: productsList.length,
+      page,
+      hasNext,
+      loadingInitial,
+      loadingMore,
+    })
+  })
+
+  React.useEffect(() => {
+    console.info("[ProductsStep] effect load initial nonce=", productsLoadNonce, "didLoad=", didLoadInitialRef.current)
+    if (didLoadInitialRef.current && productsLoadNonce === 0) return
+    didLoadInitialRef.current = true
     void loadPage(1, "replace")
   }, [productsLoadNonce, loadPage])
 
+  React.useEffect(() => {
+    return () => {
+      didLoadInitialRef.current = false
+    }
+  }, [])
+
   const onLoadMore = React.useCallback(() => {
-    if (loadingInitial || loadingMore || !hasNext) return
+    if (loadingInitial || loadingMore || !hasNext || loadingRef.current) return
     const nextPage = Math.max(pageRef.current + 1, 2)
     void loadPage(nextPage, "append")
   }, [loadingInitial, loadingMore, hasNext, loadPage])
 
   const retryLoadMore = React.useCallback(() => {
+    if (loadingRef.current) return
     const nextPage = pageRef.current + 1
     void loadPage(nextPage, "append")
   }, [loadPage])
-
-  React.useEffect(() => {
-    setCategory("all")
-  }, [backendResult?.kind])
 
   const retryLoadProducts = React.useCallback(() => {
     setProductsLoadNonce((n) => n + 1)
