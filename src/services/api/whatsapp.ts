@@ -367,37 +367,34 @@ export async function postTestConnection(
   try {
     const url = buildUrl(path)
 
-    // TEMPORARY SAFE DIAGNOSTIC LOG — never contains secrets.
-    // All values are literal booleans.
+    // EXIGENCE #10 — diagnostic: JSON body {} + Content-Type:application/json + X-CSRFToken auto-injecté
     if (typeof console !== "undefined") {
       try {
         console.info("[wa:test-connection]", {
           url,
           method: "POST",
-          hasBody: false,
-          contentType: false,
+          hasBody: true,
+          body: "{}",
+          contentType: "application/json",
           credentials: "include",
+          xCsrfInjectedByClient: true, // auto-injecté via client.readCsrfTokenCookieOrNull() si cookie csrftoken existe
         })
       } catch {
         void 0
       }
     }
 
-    // -------- EXIGENCE #8 + #9 : PRE-CHECK BACKEND SESSION --------
-    // Ne JAMAIS utiliser demo auth pour des actions backend protégées.
-    // Avant de POSTer /test-connection/ (endpoint Django STAFF session
-    // uniquement, avec credentials:include + sessionid cookie), on appelle
-    // d'abord GET /auth/me/ avec credentials:include, withAuth:false pour
-    // vérifier que la session Django staff cookie existe BIEN côté navigateur.
-    // Si 401 → on affiche toast clair, on set un flag (retourné à l'UI pour
-    // afficher warning diagnostics exigence #5), et on NE FAIT PAS de POST
-    // test-connection tant que la session n'est pas valide.
+    // -------- EXIGENCE #9 : PRE-CHECK BACKEND SESSION --------
+    // Avant POST /test-connection/ faire /api/auth/me/.
+    // Si /auth/me != 200 : Afficher "Backend Staff Session Missing — please login again."
+    // Ne PAS appeler test-connection.
     let sessionPreCheckMissing = false
     let sessionPreCheckStatus: number | null = null
     try {
       const preRes = await fetchMeWithSession()
       sessionPreCheckStatus = preRes.status
-      if (!preRes.ok) {
+      // Pre-check = ok seulement si preRes.status === 200 ET preRes.ok (is_staff / is_superuser)
+      if (!preRes.ok || preRes.status !== 200) {
         sessionPreCheckMissing = true
         if (typeof console !== "undefined") {
           try {
@@ -412,27 +409,25 @@ export async function postTestConnection(
                     ? "backend_session_missing"
                     : preRes.status === 403
                       ? "not_staff_superuser"
-                      : "precheck_fail",
+                      : preRes.status !== 200
+                        ? "auth_me_not_200"
+                        : "precheck_fail",
               }
             )
           } catch {
             void 0
           }
         }
+        // EXIGENCE #9 — toast message EXACT demandé par spec
         const msg =
           preRes.status === 401
-            ? "Backend Staff Session Missing — login backend session first. (https://nabat.online/admin → sign in Django staff account, then retry Test Connection)."
-            : preRes.message ??
-              "Backend Django session invalide ou absente — login d'abord."
+            ? "Backend Staff Session Missing — please login again."
+            : preRes.status !== 200
+              ? "Backend Staff Session Missing — please login again. (non-200 /api/auth/me/)"
+              : preRes.message ?? "Backend Staff Session Missing — please login again."
         if (typeof notify === "function") {
           try {
-            notify(
-              preRes.status === 401
-                ? "WhatsApp Backend Session Missing"
-                : "Backend Session Invalid",
-              msg,
-              "destructive"
-            )
+            notify("WhatsApp Backend Session Missing", msg, "destructive")
           } catch {
             void 0
           }
@@ -447,15 +442,17 @@ export async function postTestConnection(
           skippedTestConnectionBecauseSessionMissing: true as const,
         }
       }
-      // Si session OK → log le precheck success pour diagnostics.
       if (typeof console !== "undefined") {
         try {
-          console.info("[wa:test-auth] pre-check /auth/me credentials:include OK → proceeding POST /test-connection/", {
-            hasCookieHeaderKnown: false,
-            preCheckStatus: sessionPreCheckStatus,
-            preCheckStaff: preRes.staff,
-            preCheckSuperuser: preRes.superuser,
-          })
+          console.info(
+            "[wa:test-auth] pre-check /auth/me credentials:include OK (200 + staff) → proceeding POST /test-connection/",
+            {
+              hasCookieHeaderKnown: false,
+              preCheckStatus: sessionPreCheckStatus,
+              preCheckStaff: preRes.staff,
+              preCheckSuperuser: preRes.superuser,
+            }
+          )
         } catch {
           void 0
         }
@@ -476,13 +473,14 @@ export async function postTestConnection(
           void 0
         }
       }
+      // EXIGENCE #9 — toast EXACT demandé en cas d'erreur inattendue sur le check
       const msg =
-        preErr instanceof Error
-          ? `Backend Staff Session pre-check failed : ${preErr.message}`
-          : "Backend Staff Session pre-check failed."
+        preErr instanceof Error && (preErr as any).status === 401
+          ? "Backend Staff Session Missing — please login again."
+          : "Backend Staff Session Missing — please login again."
       if (typeof notify === "function") {
         try {
-          notify("WhatsApp Backend Session Check Failed", msg, "destructive")
+          notify("WhatsApp Backend Session Missing", msg, "destructive")
         } catch {
           void 0
         }
@@ -499,28 +497,36 @@ export async function postTestConnection(
     }
     void sessionPreCheckMissing
 
-    // SAFE apiFetchNoBody call — handles:
-    //  • no body
-    //  • no Content-Type (no preflight OPTIONS)
-    //  • credentials: "include" (session cookie auth, default of helper)
-    //  • withAuth: false (NO Authorization header → avoids preflight)
-    //  • timeout + signal safe internally
-    //  • response parse + ApiError throw on non-2xx
-    //  • logoutOn401: false (NE PAS déconnecter SaaS token si 401 Django session)
-    //  • skipJsonContentType: true (implicite via helper, explicitons quand même)
+    // -------- EXIGENCE #10 : POST /saas/whatsapp/test-connection/ --------
+    // Spécifications exactes :
+    //   POST URL absolue (API_BASE_URL) → https://nabat.online/api/saas/whatsapp/test-connection/
+    //   credentials: "include"
+    //   headers :
+    //     Accept: "application/json" (défaut DEFAULT_HEADERS)
+    //     Content-Type: "application/json" (ci-dessous, on ne skip pas json content type)
+    //     X-CSRFToken: <csrftoken> — AUTO-INJECTÉ par client si readCsrfTokenCookieOrNull() ok
+    //   body: "{}"
+    //
+    // Pas de fallbackWarn mock, erreur réelle seulement.
     let raw: ApiWhatsAppTestConnectionRaw
     try {
-      raw = await apiFetchNoBody<ApiWhatsAppTestConnectionRaw>(path, {
+      raw = await apiFetch<ApiWhatsAppTestConnectionRaw>(path, {
         method: "POST",
-        // Honor any caller overrides (signal / timeoutMs / query etc)
+        // Honor caller overrides signal/timeoutMs/query...
         ...safeOpts,
-        // Credentials override: force "include" (session cookie Django staff)
         credentials: "include",
-        // Explicitement NO global logout sur un 401 de cet endpoint.
-        // 401 = la session cookie STAFF Django manque (indépendant du SaaS Token DRF).
-        logoutOn401: false,
-        // Explicitement NO Authorization SaaS Token (masquerait le manque de session Django).
+        // EXIGENCE #10 — body JSON vide {}
+        body: {},
+        // EXIGENCE #10 — Content-Type application/json (normal behavior — on ne skip pas)
+        skipJsonContentType: false,
+        // Endpoint STAFF session uniquement, PAS de SaaS Authorization Token
+        // (ça masquerait un manque de session Django, on veut l'erreur vraie)
         withAuth: false,
+        // Jamais global logout sur un 401 de cet endpoint (seul cookie Django manquant)
+        logoutOn401: false,
+        // X-CSRFToken injecté AUTOMATIQUEMENT par client si readCsrfTokenCookieOrNull() trouve
+        // le cookie csrftoken (HttpOnly=false côté Django).
+        skipCsrfHeader: false,
       })
     } catch (rawErr) {
       const anyErr = rawErr as any

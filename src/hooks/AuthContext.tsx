@@ -8,12 +8,18 @@ import {
   backendLogin,
   backendLogout,
   fetchMe,
+  fetchMeWithSession,
   clearDemoUserStorage,
   persistDemoUser,
   getStoredDemoUser,
   type BackendLoginResult,
 } from "@/services/api/auth"
-import { USE_BACKEND_API, setOnUnauthorized } from "@/services/api/client"
+import {
+  USE_BACKEND_API,
+  USE_DEMO_AUTH,
+  clearStoredAuth,
+  setOnUnauthorized,
+} from "@/services/api/client"
 import { useLocation, useNavigate } from "react-router-dom"
 
 interface AuthContextType {
@@ -49,6 +55,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       if (cancelled) return
       // Token invalide / expiré sur un appel API → logout et redirect /login
       clearDemoUserStorage()
+      clearStoredAuth()
       setUser(null)
       setBackendUserKind("none")
       try {
@@ -66,6 +73,84 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       }
     }
     ;(async () => {
+      // -------- EXIGENCE #5 + #6 : MODE PRODUCTION (VITE_DEMO_AUTH=false) --------
+      // La SEULE source d'authentification = SESSION DJANGO COOKIE (credentials:include).
+      // localStorage ne sert qu'à cache infos UI non sensibles.
+      //
+      // On appelle fetchMeWithSession() → GET /auth/me/ credentials:include,
+      // withAuth=false (pas de SaaS Token DRF fallback, on teste EXACTEMENT la
+      // session cookie Django Admin). Si OK → user connecté dashboard ; si
+      // 401 → redirect /login immédiatement.
+      if (!USE_DEMO_AUTH) {
+        try {
+          const sessionRes = await fetchMeWithSession()
+          if (cancelled) return
+          if (sessionRes.ok) {
+            // ---- Cookie session Django STAFF connectée → user authentifié ----
+            setBackendUserKind("backend")
+            const demoLikeUser: DemoUser = sessionRes.raw
+              ? {
+                  name: sessionRes.raw.fullName || sessionRes.raw.username || "Staff User",
+                  email: sessionRes.raw.email || sessionRes.raw.username || "",
+                }
+              : initialUser || { name: "Staff User", email: "" }
+            persistDemoUser(demoLikeUser)
+            setUser(demoLikeUser)
+          } else {
+            // ---- 401 session missing → nettoyer TOUTE trace d'auth local ----
+            clearDemoUserStorage()
+            clearStoredAuth()
+            setUser(null)
+            setBackendUserKind("none")
+            const curPath = location.pathname + location.search
+            const isOnLogin =
+              location.pathname === "/login" || location.pathname.startsWith("/login")
+            if (!isOnLogin) {
+              try {
+                navigate("/login", {
+                  replace: true,
+                  state: {
+                    from: location,
+                    backendSessionMissing: true,
+                    backendSessionMissingReason: sessionRes.message,
+                  },
+                })
+              } catch {
+                void 0
+              }
+            }
+          }
+        } catch (err) {
+          if (cancelled) return
+          clearDemoUserStorage()
+          clearStoredAuth()
+          setUser(null)
+          setBackendUserKind("none")
+          const isOnLogin =
+            location.pathname === "/login" || location.pathname.startsWith("/login")
+          if (!isOnLogin) {
+            try {
+              navigate("/login", { replace: true, state: { from: location } })
+            } catch {
+              void 0
+            }
+          }
+          if (typeof console !== "undefined") {
+            try {
+              console.warn("[auth] startup session cookie check threw, redirect /login", err)
+            } catch {
+              void 0
+            }
+          }
+        } finally {
+          if (!cancelled) setAuthLoading(false)
+        }
+        return
+      }
+
+      // -------- Legacy / DEV mode (VITE_DEMO_AUTH=true → par défaut) --------
+      // On garde fetchMe() qui utilise SaaS Token DRF + fallback demo friendly
+      // pour développer local sans backend.
       try {
         const res = await fetchMe()
         if (cancelled) return
@@ -96,7 +181,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     // Fallback loading timeout au cas où fetchMe bloque
     const fallbackTimer = setTimeout(() => {
       if (!cancelled) setAuthLoading((cur) => (cur ? false : cur))
-    }, 4000)
+    }, 6000)
     return () => {
       cancelled = true
       clearTimeout(fallbackTimer)

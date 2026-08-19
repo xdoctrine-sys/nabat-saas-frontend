@@ -5,6 +5,21 @@ export const TOKEN_STORAGE_KEY = "NABAT_SAAS_TOKEN"
 export const USE_BACKEND_API: boolean =
   (import.meta.env.VITE_USE_BACKEND_API ?? "false") === "true"
 
+/**
+ * EXIGENCE #1 + #5 (env VITE_DEMO_AUTH=false)
+ *
+ * Si VITE_DEMO_AUTH=false (production):
+ *   - Désactive TOUS les fallback demo / mock.
+ *   - La SEULE source d'authentification = session Django cookie
+ *     (credentials:include pour Set-Cookie sessionid + csrftoken).
+ *   - localStorage ne stocke QUE des infos UI non sensibles (user
+ *     display name/email cached), mais n'est JAMAIS une preuve d'auth.
+ *
+ * Défaut: true (comportement legacy / develop local friendly).
+ */
+export const USE_DEMO_AUTH: boolean =
+  (import.meta.env.VITE_DEMO_AUTH ?? "true") === "true"
+
 export const API_BASE_URL: string = (
   import.meta.env.VITE_API_BASE_URL ?? ""
 ).replace(/\/+$/, "")
@@ -16,6 +31,35 @@ export const API_TIMEOUT_MS: number = Number(
 const DEFAULT_HEADERS: Record<string, string> = {
   Accept: "application/json",
 }
+
+/**
+ * EXIGENCE #8 — Lire cookie csrftoken envoyé par Django via Set-Cookie.
+ *
+ * Important: ne marche que si le cookie csrftoken est HttpOnly=false
+ * (Django CSRF_COOKIE_HTTPONLY=False). Si HttpOnly=true cette fonction
+ * retourne null et on log un warning (valeur par défaut null est safe
+ * — Django peut rejeter la requête 403 si le header est attendu).
+ */
+export function readCsrfTokenCookieOrNull(): string | null {
+  if (typeof document === "undefined") return null
+  try {
+    const name = "csrftoken"
+    const ca = document.cookie.split(";")
+    for (let i = 0; i < ca.length; i++) {
+      let c = ca[i]
+      while (c.charAt(0) === " ") c = c.substring(1)
+      if (c.indexOf(name + "=") === 0) {
+        const raw = decodeURIComponent(c.substring(name.length + 1, c.length))
+        return raw.length > 0 ? raw : null
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+const NON_SAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
 export interface ApiRequestOptions extends RequestInit {
   timeoutMs?: number
@@ -30,6 +74,19 @@ export interface ApiRequestOptions extends RequestInit {
    * Défaut : false.
    */
   skipJsonContentType?: boolean
+  /**
+   * Si true : ne PAS injecter automatiquement X-CSRFToken, même si la méthode
+   * est POST/PUT/PATCH/DELETE et que le cookie csrftoken existe. Utilisé pour
+   * :
+   *   - /api/auth/login/ (pas encore de session / pas besoin CSRF préalable)
+   *   - custom endpoints qui ne valident pas CSRF (Django DRF SessionAuthentication
+   *     n'exige pas de CSRF quand on utilise Token auth, mais quand on utilise
+   *     Session auth Django Admin classiques il en faut).
+   *
+   * Défaut : false (on injecte X-CSRFToken SI la méthode est non safe ET que
+   * readCsrfTokenCookieOrNull() retourne quelque chose).
+   */
+  skipCsrfHeader?: boolean
   /**
    * Contrôle la déconnexion automatique (clear localStorage token + redirect /login)
    * quand l'appel API retourne HTTP 401 Unauthorized.
@@ -163,6 +220,7 @@ export async function apiFetch<T = unknown>(
     skipJsonContentType = false,
     logoutOn401 = false,
     rawResult = false,
+    skipCsrfHeader = false,
     ...initRest
   } = safeOpts
 
@@ -197,6 +255,20 @@ export async function apiFetch<T = unknown>(
       const token = getStoredToken()
       if (token) {
         mergedHeaders.set("Authorization", `Token ${token}`)
+      }
+    }
+
+    // ---- EXIGENCE #8 : Auto-injecter X-CSRFToken si cookie csrftoken existe ----
+    // Règles d'injection :
+    //   - skipCsrfHeader !== true (pas skip explicit)
+    //   - méthode est POST/PUT/PATCH/DELETE (non-safe HTTP)
+    //   - readCsrfTokenCookieOrNull() retourne une valeur (HttpOnly=false)
+    //   - header X-CSRFToken pas déjà présent
+    const methodUpper = String(initRest.method ?? "GET").toUpperCase()
+    if (!skipCsrfHeader && NON_SAFE_METHODS.has(methodUpper)) {
+      const csrf = readCsrfTokenCookieOrNull()
+      if (csrf && !mergedHeaders.has("X-CSRFToken") && !mergedHeaders.has("x-csrftoken")) {
+        mergedHeaders.set("X-CSRFToken", csrf)
       }
     }
 

@@ -3,6 +3,7 @@ import { DEMO_CREDENTIALS, STORAGE_KEY as DEMO_USER_STORAGE_KEY } from "@/lib/de
 import {
   apiFetch,
   USE_BACKEND_API,
+  USE_DEMO_AUTH,
   fallbackWarn,
   setStoredToken,
   clearStoredAuth,
@@ -195,6 +196,8 @@ export async function backendLogin(
       credentials: "include",
       // — EXIGENCE #5 — retourne ApiResponse pour diagnostiquer headers (sans values)
       rawResult: true,
+      // /auth/login/ n'a pas besoin de CSRF préalable (aucune session côté client).
+      skipCsrfHeader: true,
     })
     const wrapped = loginResp as ApiResponse<ApiLoginResponseBody>
     const respBody = wrapped.body
@@ -327,6 +330,40 @@ export async function backendLogin(
         loginSetCookieHeaderKnown: wrapped.hasSetCookieHeaderKnown,
         loginCsrfTokenHeaderKnown: wrapped.hasCsrfTokenHeaderKnown,
         loginHeaderKeys: wrapped.headerKeys,
+      }
+    }
+
+    // -------- EXIGENCE #4 : Login successful seulement si /auth/me cookie session est 200 --------
+    // Si VITE_DEMO_AUTH=false (production) et que la session cookie Django STAFF
+    // n'a PAS été créée après login → considère que le login a échoué.
+    // L'utilisateur NE DOIT PAS entrer dans le dashboard si la session Django cookie
+    // n'existe pas (car sinon tous endpoints staff-only vont 401).
+    if (!USE_DEMO_AUTH && !djangoDiag.ok) {
+      // Nettoyer localStorage car c'est un "login faux-success" DRF token mais pas
+      // de session Django. On ne veut pas laisser des données fausses en cache.
+      clearStoredAuth()
+      clearDemoUserStorage()
+      const msg =
+        djangoDiag.status === "missing"
+          ? "Backend session was not created. Please login again."
+          : djangoDiag.message || "Backend session check failed. Please login again."
+      if (typeof console !== "undefined") {
+        try {
+          console.warn("[auth:login] DRF token OK but Django session cookie missing → treating as login failure", {
+            django_status: djangoDiag.status,
+            authMeStatus: djangoDiag.authMeStatus,
+            loginSetCookieHeaderKnown: djangoDiag.loginSetCookieHeaderKnown,
+          })
+        } catch {
+          void 0
+        }
+      }
+      return {
+        success: false,
+        kind: "backend",
+        error: msg,
+        code: "error",
+        django: djangoDiag,
       }
     }
 
