@@ -6,6 +6,7 @@ import {
   buildUrl,
   type ApiRequestOptions,
 } from "./client"
+import { fetchMeWithSession } from "./auth"
 import type {
   WhatsAppConnectionStatus,
   WhatsAppBackendSecretStatus,
@@ -381,6 +382,122 @@ export async function postTestConnection(
         void 0
       }
     }
+
+    // -------- EXIGENCE #8 + #9 : PRE-CHECK BACKEND SESSION --------
+    // Ne JAMAIS utiliser demo auth pour des actions backend protégées.
+    // Avant de POSTer /test-connection/ (endpoint Django STAFF session
+    // uniquement, avec credentials:include + sessionid cookie), on appelle
+    // d'abord GET /auth/me/ avec credentials:include, withAuth:false pour
+    // vérifier que la session Django staff cookie existe BIEN côté navigateur.
+    // Si 401 → on affiche toast clair, on set un flag (retourné à l'UI pour
+    // afficher warning diagnostics exigence #5), et on NE FAIT PAS de POST
+    // test-connection tant que la session n'est pas valide.
+    let sessionPreCheckMissing = false
+    let sessionPreCheckStatus: number | null = null
+    try {
+      const preRes = await fetchMeWithSession()
+      sessionPreCheckStatus = preRes.status
+      if (!preRes.ok) {
+        sessionPreCheckMissing = true
+        if (typeof console !== "undefined") {
+          try {
+            console.info(
+              "[wa:test-auth] pre-check /auth/me credentials:include failed, skipping POST /test-connection/",
+              {
+                hasCookieHeaderKnown: false,
+                preCheckStatus: sessionPreCheckStatus,
+                preCheckMessage: preRes.message.slice(0, 240),
+                reason:
+                  preRes.status === 401
+                    ? "backend_session_missing"
+                    : preRes.status === 403
+                      ? "not_staff_superuser"
+                      : "precheck_fail",
+              }
+            )
+          } catch {
+            void 0
+          }
+        }
+        const msg =
+          preRes.status === 401
+            ? "Backend Staff Session Missing — login backend session first. (https://nabat.online/admin → sign in Django staff account, then retry Test Connection)."
+            : preRes.message ??
+              "Backend Django session invalide ou absente — login d'abord."
+        if (typeof notify === "function") {
+          try {
+            notify(
+              preRes.status === 401
+                ? "WhatsApp Backend Session Missing"
+                : "Backend Session Invalid",
+              msg,
+              "destructive"
+            )
+          } catch {
+            void 0
+          }
+        }
+        return {
+          success: false,
+          message: msg,
+          testedAt: null,
+          rawMessage: msg,
+          httpStatus: sessionPreCheckStatus,
+          backendSessionMissing: true,
+          skippedTestConnectionBecauseSessionMissing: true as const,
+        }
+      }
+      // Si session OK → log le precheck success pour diagnostics.
+      if (typeof console !== "undefined") {
+        try {
+          console.info("[wa:test-auth] pre-check /auth/me credentials:include OK → proceeding POST /test-connection/", {
+            hasCookieHeaderKnown: false,
+            preCheckStatus: sessionPreCheckStatus,
+            preCheckStaff: preRes.staff,
+            preCheckSuperuser: preRes.superuser,
+          })
+        } catch {
+          void 0
+        }
+      }
+    } catch (preErr) {
+      sessionPreCheckMissing = true
+      sessionPreCheckStatus =
+        preErr instanceof Error && "status" in (preErr as any)
+          ? Number((preErr as any).status)
+          : null
+      if (typeof console !== "undefined") {
+        try {
+          console.warn(
+            "[wa:test-auth] pre-check /auth/me exception → skipping POST /test-connection/",
+            preErr
+          )
+        } catch {
+          void 0
+        }
+      }
+      const msg =
+        preErr instanceof Error
+          ? `Backend Staff Session pre-check failed : ${preErr.message}`
+          : "Backend Staff Session pre-check failed."
+      if (typeof notify === "function") {
+        try {
+          notify("WhatsApp Backend Session Check Failed", msg, "destructive")
+        } catch {
+          void 0
+        }
+      }
+      return {
+        success: false,
+        message: msg,
+        testedAt: null,
+        rawMessage: msg,
+        httpStatus: sessionPreCheckStatus,
+        backendSessionMissing: true,
+        skippedTestConnectionBecauseSessionMissing: true as const,
+      }
+    }
+    void sessionPreCheckMissing
 
     // SAFE apiFetchNoBody call — handles:
     //  • no body

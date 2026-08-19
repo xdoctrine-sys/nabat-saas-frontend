@@ -8,6 +8,7 @@ import {
   clearStoredAuth,
   ApiError,
   type ApiRequestOptions,
+  type ApiResponse,
 } from "./client"
 import type { ApiCurrentUser, ApiCurrentUserRaw, ApiUserRole } from "./types"
 
@@ -24,10 +25,45 @@ export type ApiAuthResult = {
   raw: ApiCurrentUser | null
 }
 
+export type BackendDjangoSessionDiagnostic = {
+  /** true if GET /auth/me credentials:include returned 200 + user has is_staff or is_superuser */
+  ok: boolean
+  /**
+   * - "connected"        → Django session staff / superuser connectée
+   * - "missing"          → /auth/me credentials:include a retourné HTTP 401
+   * - "forbidden"        → /auth/me OK mais pas is_staff / is_superuser
+   * - "unknown"          → login local demo / pas de check
+   * - "error"            → /auth/me a lancé une erreur autre
+   */
+  status: "connected" | "missing" | "forbidden" | "unknown" | "error"
+  message: string
+  /** Status HTTP réel du check /auth/me (null si non fait) */
+  authMeStatus: number | null
+  /** Set-Cookie : est-ce que /auth/login a EXPOSÉ l'header set-cookie ?
+   *  ⚠️ 99% du temps false car Set-Cookie est un forbidden response header.
+   *  Donc false signifie = "not inspectable client-side", pas "pas de cookie". */
+  loginSetCookieHeaderKnown: boolean
+  loginCsrfTokenHeaderKnown: boolean
+  loginHeaderKeys: string[]
+}
+
 export type BackendLoginResult =
-  | { success: true; kind: "backend"; token: string; user: DemoUser; raw: ApiCurrentUser | null }
-  | { success: false; kind: "backend"; error: string; code: "invalid" | "forbidden" | "error" }
-  | { success: boolean; kind: "demo"; error?: string }
+  | {
+      success: true
+      kind: "backend"
+      token: string
+      user: DemoUser
+      raw: ApiCurrentUser | null
+      django: BackendDjangoSessionDiagnostic
+    }
+  | {
+      success: false
+      kind: "backend"
+      error: string
+      code: "invalid" | "forbidden" | "error"
+      django?: BackendDjangoSessionDiagnostic | undefined
+    }
+  | { success: boolean; kind: "demo"; error?: string; django?: BackendDjangoSessionDiagnostic | undefined }
 
 function resolveRole(raw: ApiCurrentUserRaw): ApiUserRole {
   const g = raw.groups
@@ -129,19 +165,61 @@ export async function backendLogin(
   password: string
 ): Promise<BackendLoginResult> {
   if (!USE_BACKEND_API) {
-    return { success: false, kind: "demo", error: "Backend API disabled" }
+    const demoDjango: BackendDjangoSessionDiagnostic = {
+      ok: false,
+      status: "unknown",
+      message: "Demo mode — Backend API disabled, Django session check skipped.",
+      authMeStatus: null,
+      loginSetCookieHeaderKnown: false,
+      loginCsrfTokenHeaderKnown: false,
+      loginHeaderKeys: [],
+    }
+    return { success: false, kind: "demo", error: "Backend API disabled", django: demoDjango }
   }
   const payload: ApiLoginRequestBody = { username: username.trim(), password }
   try {
-    const resp = await apiFetch<ApiLoginResponseBody>("/auth/login/", {
+    // EXIGENCE #1 : login request DOIT utiliser credentials: "include"
+    // → pour envoyer les cookies existants et RECEVOIR Set-Cookie response
+    // headers (Django va set sessionid + csrftoken dans le navigateur).
+    //
+    // EXIGENCE #5 : rawResult: true pour diagnostiquer SAFELY la PRÉSENCE
+    // (pas la valeur !) des Set-Cookie dans la réponse.
+    const loginResp = await apiFetch<ApiLoginResponseBody>("/auth/login/", {
       method: "POST",
       withAuth: false,
       body: JSON.stringify(payload),
       headers: { "Content-Type": "application/json" },
       // Login call may legitimately return 401 (bad credentials) — NEVER global logout on this path.
       logoutOn401: false,
+      // — EXIGENCE #1 — force credentials: "include" pour Set-Cookie
+      credentials: "include",
+      // — EXIGENCE #5 — retourne ApiResponse pour diagnostiquer headers (sans values)
+      rawResult: true,
     })
-    const token = extractLoginToken(resp)
+    const wrapped = loginResp as ApiResponse<ApiLoginResponseBody>
+    const respBody = wrapped.body
+
+    // Safe diagnostic log — JAMAIS de valeur d'header. Juste présence booléenne + keys list.
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[auth:login] login response (safe header diagnostics only, NO values)", {
+          status: wrapped.status,
+          ok: wrapped.ok,
+          loginSetCookieHeaderKnown: wrapped.hasSetCookieHeaderKnown,
+          loginCsrfTokenHeaderKnown: wrapped.hasCsrfTokenHeaderKnown,
+          // ⚠️ Set-Cookie est FORBIDDEN RESPONSE HEADER côté browser JS
+          // → wrapped.hasSetCookieHeaderKnown sera PRESQUE TOUJOURS false.
+          // "false" != "pas de cookie" → c'est "pas inspectable client-side".
+          note_setCookie:
+            "hasSetCookieHeaderKnown=false usually just means the browser hid it (forbidden response header) — see /auth/me follow-up check for real cookie presence.",
+          loginHeaderKeys: wrapped.headerKeys,
+        })
+      } catch {
+        void 0
+      }
+    }
+
+    const token = extractLoginToken(respBody)
     if (!token) {
       return {
         success: false,
@@ -150,7 +228,7 @@ export async function backendLogin(
         code: "error",
       }
     }
-    const normalized = extractLoginUser(resp)
+    const normalized = extractLoginUser(respBody)
     setStoredToken(token)
     const demo: DemoUser = normalized
       ? {
@@ -160,34 +238,106 @@ export async function backendLogin(
       : { name: username, email: username }
     persistDemoUser(demo)
 
-    // Exigence #7 : Après login success, tester GET /api/auth/me/ avec credentials:
-    // "include" pour vérifier que la session cookie Django STAFF est bien aussi
-    // présente (indépendante du SaaS Token DRF).
-    // Best-effort, ne casse pas le login si le check échoue.
+    // -------- EXIGENCE #2 + #3 + #4 : POST-login BLOCKING /auth/me check --------
+    // Pas best-effort → on ATTEND la réponse de fetchMeWithSession() avant
+    // de retourner le résultat final de backendLogin().
+    // L'appelant (UI login form) utilisera result.django pour décider :
+    //   - ok=true  → Backend Staff Session Connected
+    //   - ok=false → toast "Login accepted locally but Django backend session not created"
+    let djangoDiag: BackendDjangoSessionDiagnostic
     try {
       const backendSessionOk = await fetchMeWithSession()
+      const dStatus: BackendDjangoSessionDiagnostic["status"] = backendSessionOk.ok
+        ? "connected"
+        : backendSessionOk.status === 401
+          ? "missing"
+          : backendSessionOk.status === 403
+            ? "forbidden"
+            : backendSessionOk.status === 200
+              ? "forbidden"
+              : "error"
+      let msg = backendSessionOk.message
+      if (dStatus === "missing") {
+        // EXIGENCE #4 — message utilisateur explicite
+        msg = "Login accepted locally, but Django backend session was not created."
+      }
+      if (dStatus === "missing" && wrapped.hasSetCookieHeaderKnown === false) {
+        // EXIGENCE #6 / #7 : Diagnostic Set-Cookie manquant OU SameSite
+        // Note : hasSetCookieHeaderKnown=false est NORMAL côté browser
+        // (forbidden header). On explique ça à l'utilisateur développeur
+        // dans le message, on ne l'affiche qu'au niveau diagnostic log.
+        const reasonDjangoMissing =
+          "Expected Set-Cookie sessionid / csrftoken from Django was not applied by browser." +
+          " Check Network tab → /api/auth/login/ → Response Headers: Set-Cookie: sessionid=..." +
+          " If absent → backend login issue. If present but /auth/me still 401 → cookie Domain /" +
+          " SameSite (None+Secure) / Path mismatch between nabat.online and frontend origin."
+        if (typeof console !== "undefined") {
+          try {
+            console.warn("[auth:login] django session missing diagnostic", {
+              loginStatus: wrapped.status,
+              loginSetCookieHeaderKnown: wrapped.hasSetCookieHeaderKnown,
+              loginCsrfTokenHeaderKnown: wrapped.hasCsrfTokenHeaderKnown,
+              authMeStatus: backendSessionOk.status,
+              reasonDjangoMissing,
+            })
+          } catch {
+            void 0
+          }
+        }
+        msg = `${msg} Diagnostic : ${reasonDjangoMissing}`
+      }
+
+      djangoDiag = {
+        ok: backendSessionOk.ok,
+        status: dStatus,
+        message: msg,
+        authMeStatus: backendSessionOk.status,
+        loginSetCookieHeaderKnown: wrapped.hasSetCookieHeaderKnown,
+        loginCsrfTokenHeaderKnown: wrapped.hasCsrfTokenHeaderKnown,
+        loginHeaderKeys: wrapped.headerKeys,
+      }
       if (typeof console !== "undefined") {
         try {
-          console.info("[auth:login] post-login backend session check", {
-            success: backendSessionOk.ok,
-            staff: backendSessionOk.staff,
-            message: backendSessionOk.message,
+          console.info("[auth:login] post-login backend session check (blocking)", {
+            ok: djangoDiag.ok,
+            status: djangoDiag.status,
+            message: djangoDiag.message,
+            authMeStatus: djangoDiag.authMeStatus,
           })
         } catch {
           void 0
         }
       }
     } catch (postLoginErr) {
+      const errMsg =
+        postLoginErr instanceof Error ? postLoginErr.message : String(postLoginErr)
       if (typeof console !== "undefined") {
         try {
-          console.warn("[auth:login] post-login session check failed (non-fatal)", postLoginErr)
+          console.warn("[auth:login] post-login session check ERROR (blocking)", postLoginErr)
         } catch {
           void 0
         }
       }
+      djangoDiag = {
+        ok: false,
+        status: "error",
+        message: `Login accepted locally, but /auth/me Django session check failed. Diagnostic: ${errMsg}`,
+        authMeStatus:
+          postLoginErr instanceof ApiError ? (postLoginErr as ApiError).status : null,
+        loginSetCookieHeaderKnown: wrapped.hasSetCookieHeaderKnown,
+        loginCsrfTokenHeaderKnown: wrapped.hasCsrfTokenHeaderKnown,
+        loginHeaderKeys: wrapped.headerKeys,
+      }
     }
 
-    return { success: true, kind: "backend", token, user: demo, raw: normalized }
+    return {
+      success: true,
+      kind: "backend",
+      token,
+      user: demo,
+      raw: normalized,
+      django: djangoDiag,
+    }
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 401) {
@@ -232,7 +382,12 @@ export async function backendLogin(
 export async function backendLogout(): Promise<void> {
   if (USE_BACKEND_API) {
     try {
-      await apiFetch("/auth/logout/", { method: "POST", withAuth: true })
+      await apiFetch("/auth/logout/", {
+        method: "POST",
+        withAuth: true,
+        credentials: "include",
+        logoutOn401: false,
+      })
     } catch (err) {
       // On ne casse pas le logout local si l'API échoue
       console.warn("[auth] backend logout call failed, clearing local anyway", err)

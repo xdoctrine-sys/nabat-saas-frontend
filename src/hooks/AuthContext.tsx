@@ -20,7 +20,13 @@ interface AuthContextType {
   user: DemoUser | null
   isAuthenticated: boolean
   authLoading: boolean
-  login: (emailOrUsername: string, password: string) => Promise<{ success: boolean; error?: string }>
+  login: (emailOrUsername: string, password: string) => Promise<{
+    success: boolean
+    error?: string
+    backendDjangoSessionOk: boolean
+    backendDjangoSessionStatus: "connected" | "missing" | "forbidden" | "unknown" | "error"
+    backendDjangoSessionMessage?: string | undefined
+  }>
   logout: () => void
   backendUserKind: "none" | "backend" | "demo"
 }
@@ -105,10 +111,21 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       if (res.success && res.kind === "backend") {
         setBackendUserKind("backend")
         setUser(res.user)
-        return { success: true }
+        return {
+          success: true,
+          backendDjangoSessionOk: res.django.ok,
+          backendDjangoSessionStatus: res.django.status,
+          backendDjangoSessionMessage: res.django.message,
+        }
       }
       if (!res.success && res.kind === "backend") {
-        return { success: false, error: res.error }
+        return {
+          success: false,
+          error: res.error,
+          backendDjangoSessionOk: res.django?.ok ?? false,
+          backendDjangoSessionStatus: res.django?.status ?? "unknown",
+          backendDjangoSessionMessage: res.django?.message,
+        }
       }
       // Fallback demo uniquement si backend désactivé (ne devrait pas arriver ici)
     }
@@ -116,7 +133,12 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     // Legacy demo login (si USE_BACKEND_API=false ou fallback demo error non backend)
     await new Promise((resolve) => setTimeout(resolve, 400))
     if (emailOrUsername !== DEMO_CREDENTIALS.email || password !== DEMO_CREDENTIALS.password) {
-      return { success: false, error: "Invalid email or password." }
+      return {
+        success: false,
+        error: "Invalid email or password.",
+        backendDjangoSessionOk: false,
+        backendDjangoSessionStatus: "unknown" as const,
+      }
     }
     const demoUser: DemoUser = {
       name: "Staff User",
@@ -125,7 +147,12 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     persistDemoUser(demoUser)
     setBackendUserKind("demo")
     setUser(demoUser)
-    return { success: true }
+    return {
+      success: true,
+      backendDjangoSessionOk: false,
+      backendDjangoSessionStatus: "unknown" as const,
+      backendDjangoSessionMessage: "Demo mode login — Django backend session check skipped.",
+    }
   }
 
   const logout = () => {

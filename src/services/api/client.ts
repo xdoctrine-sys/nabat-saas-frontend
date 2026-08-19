@@ -46,6 +46,17 @@ export interface ApiRequestOptions extends RequestInit {
    * simple 401 d'un endpoint feature / staff-session-only).
    */
   logoutOn401?: boolean
+  /**
+   * Si true : au lieu de retourner seulement le body T, retourne un wrapper
+   * `ApiResponse<T>` qui inclut status HTTP + ok + PRESENCE booléenne safe de
+   * headers connus (SET-COOKIE jamais exposé — uniquement sa présence connue
+   * via Access-Control-Expose-Headers, sinon false signifie "unknown").
+   *
+   * Utilisé exclusivement pour :
+   *   - Post-login diagnostics (est-ce que /auth/login/ a pu Set-Cookie ?)
+   *   - Jamais pour logger / afficher des valeurs d'headers.
+   */
+  rawResult?: boolean
 }
 
 export class ApiError extends Error {
@@ -60,6 +71,30 @@ export class ApiError extends Error {
     this.responseBody = body
     this.name = "ApiError"
   }
+}
+
+/**
+ * Wrapper retourné quand `rawResult: true` est passé à apiFetch().
+ *
+ * ⚠️ SÉCURITÉ — JAMAIS stocker / afficher / logger les VALEURS brutes des headers
+ * (ex: Set-Cookie ne doit JAMAIS être affichées, même tronqué).
+ * On expose UNIQUEMENT :
+ *   - PRESENCE booléenne de certains headers connus (ex: hasSetCookieHeader)
+ *   - Status HTTP + statusText
+ *   - Body PARSED (type T — même body que si rawResult=false)
+ */
+export type ApiResponse<T> = {
+  status: number
+  statusText: string
+  ok: boolean
+  /** true si response.headers contient "set-cookie" (note: interdit en CORS sauf
+   *  Access-Control-Expose-Headers). Si false → "unknown", pas de conclusion. */
+  hasSetCookieHeaderKnown: boolean
+  /** true si response.headers contient "x-csrftoken" / "csrftoken" (même limitation) */
+  hasCsrfTokenHeaderKnown: boolean
+  /** Headers safe list (keys only — NEVER values) */
+  headerKeys: string[]
+  body: T
 }
 
 let onUnauthorizedCallback: (() => void) | null = null
@@ -109,7 +144,7 @@ export function buildUrl(path: string, query?: ApiRequestOptions["query"]): stri
 export async function apiFetch<T = unknown>(
   path: string,
   options: ApiRequestOptions = {}
-): Promise<T> {
+): Promise<T | ApiResponse<T>> {
   if (!USE_BACKEND_API) {
     throw new ApiError(503, path, "Backend API disabled via VITE_USE_BACKEND_API")
   }
@@ -127,6 +162,7 @@ export async function apiFetch<T = unknown>(
     withAuth = true,
     skipJsonContentType = false,
     logoutOn401 = false,
+    rawResult = false,
     ...initRest
   } = safeOpts
 
@@ -213,6 +249,48 @@ export async function apiFetch<T = unknown>(
       credentials: credentialsValue,
       signal: combinedSignal,
     })
+
+    // ---- SAFE header diagnostics (EXIGENCE Set-Cookie) ----
+    // ⚠️ IMPORTANT WHATWG Fetch : Set-Cookie est UNE EN-TÊTE INTERDITE (forbidden
+    // response header) et n'est JAMAIS accessible à JS côté client, SANS EXCEPTION,
+    // MÊME AVEC Access-Control-Expose-Headers. Voir :
+    // https://fetch.spec.whatwg.org/#forbidden-response-header-name
+    //
+    // Donc `resp.headers.get("set-cookie")` retourne TOUJOURS null côté browser.
+    // On LOGGE quand même ce que l'on PEUT savoir, en toute sécurité :
+    //   - PRESENCE booléenne (get() !== null) — en pratique false ⇒ unknown
+    //   - La LISTE DES NOMS d'headers (resp.headers.forEach)
+    //
+    // JAMAIS DE LOG DE VALEUR D'HEADER.
+    let hasSetCookieHeaderKnown = false
+    let hasCsrfTokenHeaderKnown = false
+    const headerKeys: string[] = []
+    try {
+      resp.headers.forEach((_v, k) => {
+        const lower = String(k).toLowerCase()
+        headerKeys.push(lower)
+        if (lower === "set-cookie" && _v !== null && _v !== undefined) {
+          hasSetCookieHeaderKnown = true
+        }
+        if (
+          (lower === "x-csrftoken" || lower === "csrftoken" || lower === "x-csrf-token") &&
+          _v !== null && _v !== undefined
+        ) {
+          hasCsrfTokenHeaderKnown = true
+        }
+      })
+      // Fallback si forEach rate
+      const scRaw = resp.headers.get("set-cookie")
+      if (scRaw !== null && scRaw !== undefined) hasSetCookieHeaderKnown = true
+      const csrfRaw =
+        resp.headers.get("x-csrftoken") ??
+        resp.headers.get("csrftoken") ??
+        resp.headers.get("x-csrf-token")
+      if (csrfRaw !== null && csrfRaw !== undefined) hasCsrfTokenHeaderKnown = true
+    } catch {
+      hasSetCookieHeaderKnown = false
+      hasCsrfTokenHeaderKnown = false
+    }
 
     const isJson =
       resp.headers.get("content-type")?.toLowerCase().includes("application/json") ?? false
@@ -351,6 +429,19 @@ export async function apiFetch<T = unknown>(
         `API ${resp.status} ${resp.statusText} on ${path}`,
         body
       )
+    }
+
+    if (rawResult) {
+      const wrapped: ApiResponse<T> = {
+        status: resp.status,
+        statusText: resp.statusText,
+        ok: resp.ok,
+        hasSetCookieHeaderKnown,
+        hasCsrfTokenHeaderKnown,
+        headerKeys: [...new Set(headerKeys)].sort(),
+        body: body as T,
+      }
+      return wrapped as ApiResponse<T>
     }
 
     return body as T

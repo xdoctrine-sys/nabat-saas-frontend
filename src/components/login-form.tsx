@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { useState } from "react"
 import { useAuth } from "@/hooks/AuthContext"
 import { useNavigate } from "react-router-dom"
+import { useToast } from "@/components/ui/toast"
 
 export function LoginForm({
   className,
@@ -21,6 +22,7 @@ export function LoginForm({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const { login } = useAuth()
+  const { toast } = useToast()
   const navigate = useNavigate()
 
   const onSubmit = async (e: React.FormEvent) => {
@@ -30,6 +32,40 @@ export function LoginForm({
     const result = await login(username, password)
     setLoading(false)
     if (result.success) {
+      // EXIGENCE #4 : Si le login SaaS a marché MAIS que la session Django
+      // STAFF cookie n'a pas été créée → afficher un toast EXPLICITE et
+      // NE PAS FAIRE COMME SI TOUT ÉTAIT OK côté backend.
+      if (!result.backendDjangoSessionOk) {
+        try {
+          toast({
+            variant: "destructive",
+            title:
+              result.backendDjangoSessionStatus === "missing"
+                ? "Backend Django Session Missing"
+                : "Backend Django Session Incomplete",
+            description:
+              result.backendDjangoSessionMessage ??
+              "Login accepted locally (DRF token OK), but backend Django session cookie was not created.",
+            duration: 9000,
+          })
+        } catch {
+          void 0
+        }
+      } else {
+        // EXIGENCE #3 : Success backend session connectée
+        try {
+          toast({
+            variant: "default",
+            title: "Backend Staff Session Connected",
+            description:
+              result.backendDjangoSessionMessage ??
+              "DRF token OK + Django session staff/superuser connectée.",
+            duration: 4000,
+          })
+        } catch {
+          void 0
+        }
+      }
       navigate("/", { replace: true })
     } else {
       setError(result.error ?? "Login failed.")
