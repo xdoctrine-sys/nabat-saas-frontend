@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useToast } from "@/components/ui/toast"
 import {
   Select,
   SelectContent,
@@ -52,8 +54,17 @@ import {
   X,
   AlertOctagon,
   Eye,
+  Loader2,
+  AlertCircle,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { USE_BACKEND_API } from "@/services/api/client"
+import {
+  getWhatsAppStatus,
+  postTestConnection,
+  getWhatsAppWebhookStatus,
+  type WhatsAppStatusBundle,
+} from "@/services/api/whatsapp"
 import {
   DEMO_WHATSAPP_TEMPLATES,
   DEFAULT_WHATSAPP_CONNECTION,
@@ -74,6 +85,8 @@ import {
   type WhatsAppWebhookStatus,
   type WhatsAppMessageLog,
   type WhatsAppWebhookEventType,
+  type WhatsAppConnectionStatus,
+  type WhatsAppBackendSecretStatus,
 } from "@/settings/whatsapp-settings"
 
 type WaSectionId = "connection" | "templates" | "automations" | "webhooks" | "logs"
@@ -179,19 +192,137 @@ function MessageStatusBadge({ status }: { status: WhatsAppMessageLog["status"] }
 /* =========================================================
    CONNECTION
    ========================================================= */
-function ConnectionSection() {
-  const connection = DEFAULT_WHATSAPP_CONNECTION
-  const secrets = DEFAULT_WHATSAPP_BACKEND_SECRETS
-  const [testRunning, setTestRunning] = React.useState(false)
-  const [testResult, setTestResult] = React.useState<string | null>(null)
+interface ConnectionSectionProps {
+  connection: WhatsAppConnectionStatus | null
+  secrets: WhatsAppBackendSecretStatus[] | null
+  statusLoading: boolean
+  statusError: string | null
+  apiEnabled: boolean
+  onRefreshStatus: () => void
+}
 
-  const handleTest = async () => {
+function ConnectionSection({
+  connection,
+  secrets,
+  statusLoading,
+  statusError,
+  apiEnabled,
+  onRefreshStatus,
+}: ConnectionSectionProps) {
+  const { toast } = useToast()
+  const [testRunning, setTestRunning] = React.useState(false)
+  const [testResult, setTestResult] = React.useState<{
+    kind: "info" | "success" | "error"
+    text: string
+  } | null>(null)
+  const loadingStatusRef = React.useRef(false)
+
+  const handleTest = React.useCallback(async () => {
+    if (!apiEnabled) {
+      setTestResult({
+        kind: "error",
+        text: "VITE_USE_BACKEND_API=false — impossible de tester la connexion sans backend Django.",
+      })
+      setTimeout(() => setTestResult(null), 6000)
+      return
+    }
+    if (testRunning) return
     setTestRunning(true)
     setTestResult(null)
-    await new Promise((r) => setTimeout(r, 800))
-    setTestResult("Demo / Backend not connected. WhatsApp credentials live only on Django/Railway. No Meta API call was made.")
-    setTestRunning(false)
-    setTimeout(() => setTestResult(null), 5500)
+    try {
+      const res = await postTestConnection((title, message, variant) => {
+        try {
+          toast({
+            variant: (variant === "destructive" ? "destructive" : "warning") as any,
+            title,
+            description: message,
+          })
+        } catch {
+          void 0
+        }
+      })
+      if (res.success) {
+        setTestResult({
+          kind: "success",
+          text: res.message || "Connexion Meta Cloud API réussie.",
+        })
+        try {
+          toast({
+            variant: "success",
+            title: "WhatsApp Connected",
+            description: res.message || "Test de connexion réussi.",
+          })
+        } catch {
+          void 0
+        }
+        if (res.bundle) {
+          // Apply connection snapshot from test response immediately.
+          onRefreshStatus()
+        } else {
+          onRefreshStatus()
+        }
+      } else {
+        setTestResult({
+          kind: "error",
+          text: res.message || "Test de connexion échoué.",
+        })
+        try {
+          toast({
+            variant: "destructive",
+            title: "WhatsApp Test Failed",
+            description: res.message || "Test de connexion échoué.",
+            duration: 7000,
+          })
+        } catch {
+          void 0
+        }
+        onRefreshStatus()
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setTestResult({ kind: "error", text: `Erreur inattendue : ${msg}` })
+      try {
+        toast({
+          variant: "destructive",
+          title: "Test Connection Error",
+          description: msg,
+        })
+      } catch {
+        void 0
+      }
+    } finally {
+      setTestRunning(false)
+      setTimeout(() => setTestResult(null), 6500)
+    }
+  }, [apiEnabled, onRefreshStatus, testRunning, toast])
+
+  const connectionData = connection ?? DEFAULT_WHATSAPP_CONNECTION
+  const secretsData =
+    secrets && secrets.length > 0 ? secrets : DEFAULT_WHATSAPP_BACKEND_SECRETS
+
+  const connectedState = statusLoading
+    ? "LOADING"
+    : !apiEnabled
+      ? "DEMO"
+      : statusError
+        ? "ERROR"
+        : connectionData.connected
+          ? "CONNECTED"
+          : "NOT_CONFIGURED"
+
+  const secretsHint = (s: WhatsAppBackendSecretStatus): string => {
+    switch (s.key) {
+      case "WHATSAPP_VERIFY_TOKEN":
+        return "Webhook verify token (shared secret)"
+      case "WHATSAPP_APP_SECRET":
+        return "Meta App secret"
+      case "WHATSAPP_WABA_ID":
+        return "Meta WhatsApp Business Account ID"
+      case "WHATSAPP_PHONE_NUMBER_ID":
+        return "Meta Phone Number ID"
+      default:
+        return "Meta System User Access Token"
+    }
   }
 
   return (
@@ -200,42 +331,127 @@ function ConnectionSection() {
         <SectionHeader
           label="WhatsApp Business Connection"
           right={
-            <Badge
-              variant="secondary"
-              className={cn(
-                "text-[10.5px]",
-                connection.connected
-                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-                  : "bg-muted text-muted-foreground"
+            <>
+              {!apiEnabled && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] bg-amber-100/60 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                >
+                  <AlertTriangle className="h-3 w-3 mr-1" />
+                  Demo mode
+                </Badge>
               )}
-            >
-              {connection.connected ? (
-                <>
-                  <CheckCircle2 className="h-3 w-3" /> Connected
-                </>
-              ) : (
-                <>
-                  <XCircle className="h-3 w-3" /> Not Configured
-                </>
-              )}
-            </Badge>
+              <Badge
+                variant="secondary"
+                className={cn(
+                  "text-[10.5px]",
+                  connectedState === "CONNECTED"
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                    : connectedState === "LOADING"
+                      ? "bg-muted text-muted-foreground"
+                      : connectedState === "DEMO"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                        : connectedState === "ERROR"
+                          ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
+                          : "bg-muted text-muted-foreground"
+                )}
+              >
+                {connectedState === "CONNECTED" ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3" /> Connected
+                  </>
+                ) : connectedState === "LOADING" ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" /> Loading…
+                  </>
+                ) : connectedState === "DEMO" ? (
+                  <>
+                    <AlertCircle className="h-3 w-3" /> Demo UI
+                  </>
+                ) : connectedState === "ERROR" ? (
+                  <>
+                    <AlertOctagon className="h-3 w-3" /> API Error
+                  </>
+                ) : (
+                  <>
+                    <XCircle className="h-3 w-3" /> Not Configured
+                  </>
+                )}
+              </Badge>
+            </>
           }
         />
+        {statusError && !statusLoading && apiEnabled && (
+          <div className="rounded-md border border-red-200/60 bg-red-50/60 p-2.5 text-[11px] text-red-900 dark:border-red-700/40 dark:bg-red-500/10 dark:text-red-200">
+            <div className="flex items-start gap-2">
+              <AlertOctagon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div>
+                <div className="font-medium mb-0.5">Impossible de charger le statut WhatsApp.</div>
+                <div className="opacity-90">{statusError}</div>
+              </div>
+            </div>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
-          <RowField label="Connection Status" value={connection.connected ? "Connected" : "Not Configured"} />
-          <RowField
-            label="Webhook Status"
-            value={connection.webhookConfigured ? "Configured" : "Not Configured"}
-          />
-          <RowField label="Business Number" value={connection.businessNumber} hint="Phone number registered with Meta" />
-          <RowField label="Graph API Version" value={connection.graphApiVersion} mono />
-          <RowField label="WABA ID" value={connection.wabaIdMasked} mono emptyLabel="— (masked by backend)" />
-          <RowField label="Phone Number ID" value={connection.phoneNumberIdMasked} mono emptyLabel="— (masked by backend)" />
-          <RowField label="Meta App ID" value={connection.metaAppIdMasked} mono emptyLabel="— (masked by backend)" />
-          <RowField
-            label="Last Connection"
-            value={connection.lastConnectedAt ? formatDate(connection.lastConnectedAt) : "—"}
-          />
+          {statusLoading ? (
+            Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="rounded-md border border-border bg-background/60 px-3 py-2">
+                <Skeleton className="h-3 w-24 mb-2" />
+                <Skeleton className="h-3.5 w-40" />
+              </div>
+            ))
+          ) : (
+            <>
+              <RowField
+                label="Connection Status"
+                value={
+                  connectedState === "CONNECTED"
+                    ? "Connected"
+                    : connectedState === "DEMO"
+                      ? "Demo — No backend"
+                      : connectedState === "ERROR"
+                        ? "API Error"
+                        : "Not Configured"
+                }
+              />
+              <RowField
+                label="Webhook Status"
+                value={connectionData.webhookConfigured ? "Configured" : "Not Configured"}
+              />
+              <RowField
+                label="Business Number"
+                value={connectionData.businessNumber}
+                hint="Phone number registered with Meta"
+              />
+              <RowField
+                label="Graph API Version"
+                value={connectionData.graphApiVersion || DEFAULT_WHATSAPP_CONNECTION.graphApiVersion}
+                mono
+              />
+              <RowField
+                label="WABA ID"
+                value={connectionData.wabaIdMasked}
+                mono
+                emptyLabel="— (masked by backend)"
+              />
+              <RowField
+                label="Phone Number ID"
+                value={connectionData.phoneNumberIdMasked}
+                mono
+                emptyLabel="— (masked by backend)"
+              />
+              <RowField
+                label="Meta App ID"
+                value={connectionData.metaAppIdMasked}
+                mono
+                emptyLabel="— (masked by backend)"
+              />
+              <RowField
+                label="Last Connection"
+                value={connectionData.lastConnectedAt ? formatDate(connectionData.lastConnectedAt) : "—"}
+              />
+            </>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-background/60 px-3 py-2.5">
           <Button
@@ -243,8 +459,9 @@ function ConnectionSection() {
             variant="outline"
             size="sm"
             onClick={handleTest}
-            disabled={testRunning}
+            disabled={testRunning || statusLoading}
             className="h-8 px-2.5 text-[11px]"
+            data-wa-action="test-connection"
           >
             {testRunning ? (
               <>
@@ -258,16 +475,48 @@ function ConnectionSection() {
               </>
             )}
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onRefreshStatus}
+            disabled={statusLoading}
+            className="h-8 px-2 text-[11px]"
+            aria-label="Refresh WhatsApp status"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", statusLoading && "animate-spin")} />
+          </Button>
           <div className="text-[11px] text-muted-foreground">
-            Demo UI only — will call <code className="rounded bg-muted px-1">GET /settings/whatsapp/status</code> later.
+            {apiEnabled ? (
+              <>
+                Backend route : <code className="rounded bg-muted px-1">GET /api/saas/whatsapp/status/</code>
+              </>
+            ) : (
+              <>
+                Demo UI only — activez VITE_USE_BACKEND_API=true pour connecter Django/Railway.
+              </>
+            )}
           </div>
         </div>
         {testResult && (
-          <div className="rounded-md border border-amber-200/60 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200">
-            <div className="flex items-start gap-2">
+          <div
+            className={cn(
+              "rounded-md border p-2.5 text-[11px] flex items-start gap-2",
+              testResult.kind === "success"
+                ? "border-emerald-200/60 bg-emerald-50/60 text-emerald-900 dark:border-emerald-700/40 dark:bg-emerald-500/10 dark:text-emerald-200"
+                : testResult.kind === "error"
+                  ? "border-red-200/60 bg-red-50/60 text-red-900 dark:border-red-700/40 dark:bg-red-500/10 dark:text-red-200"
+                  : "border-amber-200/60 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200"
+            )}
+          >
+            {testResult.kind === "success" ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : testResult.kind === "error" ? (
+              <AlertOctagon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : (
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <div>{testResult}</div>
-            </div>
+            )}
+            <div>{testResult.text}</div>
           </div>
         )}
       </section>
@@ -296,46 +545,51 @@ function ConnectionSection() {
             </div>
           </div>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {secrets.map((s) => (
-            <div key={s.key} className="flex items-start justify-between gap-3 rounded-md border border-border bg-background/60 px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Lock className="h-3.5 w-3.5 text-muted-foreground" />
-                  <code className="font-mono text-[11px] tracking-tight">{s.key}</code>
-                </div>
-                <div className="text-[10px] text-muted-foreground mt-0.5">
-                  {s.key.includes("VERIFY")
-                    ? "Webhook verify token (shared secret)"
-                    : s.key.includes("APP_SECRET")
-                      ? "Meta App secret"
-                      : s.key.includes("WABA")
-                        ? "Meta WhatsApp Business Account ID"
-                        : s.key.includes("PHONE_NUMBER")
-                          ? "Meta Phone Number ID"
-                          : "Meta System User Access Token"}
-                </div>
+        {statusLoading ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="rounded-md border border-border bg-background/60 px-3 py-2">
+                <Skeleton className="h-3 w-44 mb-2" />
+                <Skeleton className="h-3 w-24" />
               </div>
-              <Badge
-                variant="secondary"
-                className={
-                  s.configured
-                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 text-[10.5px]"
-                    : "bg-muted text-muted-foreground text-[10.5px]"
-                }
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {secretsData.map((s) => (
+              <div
+                key={s.key}
+                className="flex items-start justify-between gap-3 rounded-md border border-border bg-background/60 px-3 py-2"
+                data-wa-secret={s.key}
+                data-wa-secret-configured={s.configured ? "true" : "false"}
               >
-                {s.configured ? "Configured" : "Not Configured"}
-              </Badge>
-            </div>
-          ))}
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          Future backend route concept:
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">
-            GET /settings/whatsapp/status
-          </code>
-          → returns <code className="rounded bg-muted px-1 font-mono text-[10.5px]">{`{ connected, phoneNumber, wabaIdMasked, phoneNumberIdMasked, webhookConfigured }`}</code>.
-        </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+                    <code className="font-mono text-[11px] tracking-tight truncate">{s.key}</code>
+                  </div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">{secretsHint(s)}</div>
+                </div>
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "text-[10.5px]",
+                    s.configured
+                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                      : "bg-muted text-muted-foreground"
+                  )}
+                >
+                  {s.configured ? "Configured" : "Not Configured"}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        )}
+        {!apiEnabled && (
+          <div className="text-[11px] text-muted-foreground">
+            Demo state — 5 secrets attendus : WHATSAPP_ACCESS_TOKEN, WHATSAPP_WABA_ID, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN.
+          </div>
+        )}
       </section>
     </div>
   )
@@ -717,7 +971,12 @@ function TemplatesSection() {
 /* =========================================================
    AUTOMATIONS
    ========================================================= */
-function AutomationsSection() {
+interface AutomationsSectionProps {
+  apiEnabled: boolean
+  templatesReady: boolean
+}
+
+function AutomationsSection({ apiEnabled, templatesReady }: AutomationsSectionProps) {
   const [automations, setAutomations] = React.useState<WhatsAppAutomationRule[]>(
     DEFAULT_WHATSAPP_AUTOMATIONS
   )
@@ -727,8 +986,12 @@ function AutomationsSection() {
     return m
   }, [])
 
-  const patchAuto = (id: string, p: Partial<WhatsAppAutomationRule>) =>
+  const automationsDisabled = !apiEnabled || !templatesReady
+
+  const patchAuto = (id: string, p: Partial<WhatsAppAutomationRule>) => {
+    if (automationsDisabled) return
     setAutomations((prev) => prev.map((a) => (a.id === id ? { ...a, ...p } : a)))
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -736,15 +999,47 @@ function AutomationsSection() {
         <SectionHeader
           label="WhatsApp Automations"
           right={
-            <Badge variant="secondary" className="text-[10.5px] bg-muted text-muted-foreground">
-              <Zap className="h-3 w-3 mr-1" />
-              {automations.filter((a) => a.enabled).length}/{automations.length} enabled
-            </Badge>
+            <div className="flex items-center gap-1.5">
+              {automationsDisabled && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] bg-amber-100/60 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                >
+                  <AlertTriangle className="h-3 w-3 mr-1" />
+                  Backend not connected
+                </Badge>
+              )}
+              <Badge variant="secondary" className="text-[10.5px] bg-muted text-muted-foreground">
+                <Zap className="h-3 w-3 mr-1" />
+                {automations.filter((a) => a.enabled).length}/{automations.length} enabled
+              </Badge>
+            </div>
           }
         />
-        <div className="text-[11.5px] text-muted-foreground">
-          A template must be <span className="text-emerald-700 dark:text-emerald-400 font-medium">Approved</span> for the automation to send.
-          Frontend validation is UX only — Django re-validates before calling Meta.
+        <div
+          className={cn(
+            "rounded-md border p-2.5 text-[11px]",
+            automationsDisabled
+              ? "border-amber-200/60 bg-amber-50/40 dark:border-amber-700/40 dark:bg-amber-500/5 text-amber-900 dark:text-amber-200"
+              : "border-border bg-background/60 text-muted-foreground"
+          )}
+        >
+          {automationsDisabled ? (
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div>
+                <div className="font-medium mb-0.5">Automations en attente de backend.</div>
+                <div className="opacity-90">
+                  Aucun message WhatsApp ne sera envoyé automatiquement tant que les règles ne sont pas sauvegardées côté Django. L'envoi est la responsabilité exclusive du backend — frontend n'envoie jamais de template par lui-même.
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              A template must be <span className="text-emerald-700 dark:text-emerald-400 font-medium">Approved</span> for the automation to send.
+              Frontend validation is UX only — Django re-validates before calling Meta.
+            </>
+          )}
         </div>
         <div className="flex flex-col gap-2">
           {automations.map((a) => {
@@ -764,9 +1059,14 @@ function AutomationsSection() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="text-[12.5px] font-medium">{a.label}</div>
-                      {a.enabled && !error && (
+                      {a.enabled && !error && !automationsDisabled && (
                         <Badge variant="secondary" className="bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 text-[10.5px]">
                           <CheckCircle2 className="h-3 w-3 mr-1" /> Active
+                        </Badge>
+                      )}
+                      {a.enabled && automationsDisabled && (
+                        <Badge variant="secondary" className="bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300 text-[10.5px]">
+                          <AlertTriangle className="h-3 w-3 mr-1" /> Demo only
                         </Badge>
                       )}
                       {error && (
@@ -781,6 +1081,7 @@ function AutomationsSection() {
                         <Select
                           value={a.templateId || ""}
                           onValueChange={(v) => patchAuto(a.id, { templateId: v || null })}
+                          disabled={automationsDisabled}
                         >
                           <SelectTrigger>
                             <SelectValue placeholder="Select approved template…" />
@@ -789,7 +1090,7 @@ function AutomationsSection() {
                             <SelectItem value="">— None —</SelectItem>
                             {DEMO_WHATSAPP_TEMPLATES.map((t) => {
                               const statusTheme = getTemplateStatusTheme(t.status)
-                              const disabled = t.status !== "APPROVED"
+                              const disabled = automationsDisabled || t.status !== "APPROVED"
                               return (
                                 <SelectItem key={t.id} value={t.id} disabled={disabled} className="py-2">
                                   <div className="flex items-center gap-2">
@@ -811,6 +1112,7 @@ function AutomationsSection() {
                         <Select
                           value={a.language}
                           onValueChange={(v) => patchAuto(a.id, { language: v as WhatsAppLanguageCode })}
+                          disabled={automationsDisabled}
                         >
                           <SelectTrigger>
                             <SelectValue />
@@ -827,7 +1129,11 @@ function AutomationsSection() {
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1 pt-0.5 shrink-0">
-                    <Switch checked={a.enabled} onCheckedChange={(c) => patchAuto(a.id, { enabled: c })} />
+                    <Switch
+                      checked={a.enabled}
+                      onCheckedChange={(c) => patchAuto(a.id, { enabled: c })}
+                      disabled={automationsDisabled}
+                    />
                     <div className="text-[10px] text-muted-foreground w-12 text-right">
                       {a.enabled ? "ON" : "OFF"}
                     </div>
@@ -845,22 +1151,55 @@ function AutomationsSection() {
 /* =========================================================
    WEBHOOKS
    ========================================================= */
-function WebhooksSection() {
-  const [wh, setWh] = React.useState<WhatsAppWebhookStatus>(DEFAULT_WHATSAPP_WEBHOOK)
+interface WebhooksSectionProps {
+  webhook: WhatsAppWebhookStatus | null
+  loading: boolean
+  apiEnabled: boolean
+  onRefresh: () => void
+}
+
+function WebhooksSection({
+  webhook,
+  loading,
+  apiEnabled,
+  onRefresh,
+}: WebhooksSectionProps) {
+  const { toast } = useToast()
+  const [wh, setWh] = React.useState<WhatsAppWebhookStatus>(
+    webhook ?? DEFAULT_WHATSAPP_WEBHOOK
+  )
   const [copyResult, setCopyResult] = React.useState<string | null>(null)
 
-  const toggleEvent = (ev: WhatsAppWebhookEventType) =>
+  React.useEffect(() => {
+    if (webhook) setWh(webhook)
+    else if (!loading && !apiEnabled) setWh(DEFAULT_WHATSAPP_WEBHOOK)
+  }, [webhook, loading, apiEnabled])
+
+  const toggleEvent = (ev: WhatsAppWebhookEventType) => {
+    if (!apiEnabled) return
+    // Events changes are frontend-only in Phase 1 — will patch backend in Phase 2.
     setWh((prev) => ({
       ...prev,
       events: { ...prev.events, [ev]: !prev.events[ev] },
     }))
+  }
 
   const handleCopy = async () => {
+    const urlToCopy = wh.url
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(wh.url)
+        await navigator.clipboard.writeText(urlToCopy)
       }
       setCopyResult("Webhook URL copied.")
+      try {
+        toast({
+          variant: "success",
+          title: "Webhook URL copied",
+          description: urlToCopy,
+        })
+      } catch {
+        void 0
+      }
       setTimeout(() => setCopyResult(null), 2500)
     } catch {
       setCopyResult("Clipboard not available in this context.")
@@ -897,42 +1236,108 @@ function WebhooksSection() {
     }
   }
 
+  const whData = wh
+
   return (
     <div className="flex flex-col gap-4">
       <section className="space-y-3">
         <SectionHeader
           label="Webhooks"
           right={
-            <Badge variant="secondary" className={cn("text-[10.5px]", verificationTheme(wh.verificationStatus).cls)}>
-              {verificationTheme(wh.verificationStatus).icon}
-              <span className="ml-1">{verificationTheme(wh.verificationStatus).label}</span>
-            </Badge>
+            <div className="flex items-center gap-1.5">
+              {!apiEnabled && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] bg-amber-100/60 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                >
+                  <AlertTriangle className="h-3 w-3 mr-1" />
+                  Demo URL
+                </Badge>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onRefresh}
+                disabled={loading}
+                className="h-7 px-1.5"
+                aria-label="Refresh webhook status"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+              </Button>
+              <Badge variant="secondary" className={cn("text-[10.5px]", verificationTheme(whData.verificationStatus).cls)}>
+                {verificationTheme(whData.verificationStatus).icon}
+                <span className="ml-1">{verificationTheme(whData.verificationStatus).label}</span>
+              </Badge>
+            </div>
           }
         />
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="sm:col-span-2 rounded-md border border-border bg-background/60 px-3 py-2">
             <div className="flex items-center gap-2">
               <Label className="text-[11px] font-medium text-muted-foreground shrink-0">Webhook URL</Label>
-              <code className="flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[11.5px] tracking-tight">
-                {wh.url}
-              </code>
-              <Button type="button" variant="outline" size="sm" onClick={handleCopy} className="h-7 px-2 text-[10.5px] shrink-0">
+              {loading ? (
+                <Skeleton className="h-5 flex-1 rounded px-2" />
+              ) : (
+                <code className="flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[11.5px] tracking-tight">
+                  {whData.url}
+                </code>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCopy}
+                disabled={loading}
+                className="h-7 px-2 text-[10.5px] shrink-0"
+                data-wa-action="copy-webhook-url"
+              >
                 <Copy className="h-3.5 w-3.5" />
                 <span className="ml-1 hidden sm:inline">Copy</span>
               </Button>
             </div>
             {copyResult && <div className="mt-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">{copyResult}</div>}
             <div className="mt-1.5 text-[10.5px] text-muted-foreground">
-              Future Django route: Django implements this URL. Verify token lives only on backend.
+              {apiEnabled ? (
+                <>
+                  URL publique complète fournie par Django. Ajoutez-la dans Meta App Dashboard → WhatsApp → Webhook.
+                  Verify token vit côté backend uniquement.
+                </>
+              ) : (
+                <>
+                  Demo URL relative — activez VITE_USE_BACKEND_API=true pour récupérer l&apos;URL publique depuis Django
+                  (ex: https://nabat.online/api/webhooks/whatsapp/).
+                </>
+              )}
             </div>
           </div>
-          <RowField label="Verification Status" value={verificationTheme(wh.verificationStatus).label} />
-          <RowField label="Last Webhook Received" value={formatDate(wh.lastReceivedAt)} />
+          {loading ? (
+            Array.from({ length: 2 }).map((_, i) => (
+              <div key={i} className="rounded-md border border-border bg-background/60 px-3 py-2">
+                <Skeleton className="h-3 w-28 mb-2" />
+                <Skeleton className="h-3.5 w-32" />
+              </div>
+            ))
+          ) : (
+            <>
+              <RowField label="Verification Status" value={verificationTheme(whData.verificationStatus).label} />
+              <RowField label="Last Webhook Received" value={formatDate(whData.lastReceivedAt)} />
+            </>
+          )}
         </div>
       </section>
       <Separator />
       <section className="space-y-3">
-        <SectionHeader label="Events" />
+        <SectionHeader
+          label="Events"
+          right={
+            !apiEnabled ? (
+              <Badge variant="secondary" className="text-[10.5px] bg-muted text-muted-foreground">
+                Read only (Demo)
+              </Badge>
+            ) : null
+          }
+        />
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {([
             { id: "messages", label: "Messages", hint: "Inbound customer messages" },
@@ -944,17 +1349,28 @@ function WebhooksSection() {
                 <div className="text-xs font-medium">{e.label}</div>
                 <div className="truncate text-[10px] text-muted-foreground">{e.hint}</div>
               </div>
-              <Switch checked={!!wh.events[e.id]} onCheckedChange={() => toggleEvent(e.id)} />
+              <Switch
+                checked={!!whData.events[e.id]}
+                onCheckedChange={() => toggleEvent(e.id)}
+                disabled={!apiEnabled}
+              />
             </div>
           ))}
         </div>
         <div className="text-[11px] text-muted-foreground">
-          Demo only — message status events power the timeline:
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_sent</code>,
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_delivered</code>,
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_read</code>,
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_failed</code>,
-          <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_template_changed</code>.
+          {apiEnabled
+            ? "Les events activés côté Meta doivent correspondre aux switches ci-dessus (Phase 2 : persisté via PATCH /saas/whatsapp/webhooks/events/)."
+            : "Demo only — message status events power the timeline:"}
+          {!apiEnabled && (
+            <>
+              {" "}
+              <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_sent</code>,
+              <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_delivered</code>,
+              <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_read</code>,
+              <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_message_failed</code>,
+              <code className="mx-1 rounded bg-muted px-1 font-mono text-[10.5px]">whatsapp_template_changed</code>.
+            </>
+          )}
         </div>
       </section>
     </div>
@@ -1040,7 +1456,112 @@ function MessageLogsSection() {
    WHATSAPP BUSINESS SETTINGS ROOT
    ========================================================= */
 export function WhatsAppBusinessSettings() {
+  const { toast } = useToast()
   const [section, setSection] = React.useState<WaSectionId>("connection")
+
+  const [connection, setConnection] = React.useState<WhatsAppConnectionStatus | null>(null)
+  const [secrets, setSecrets] = React.useState<WhatsAppBackendSecretStatus[] | null>(null)
+  const [statusLoading, setStatusLoading] = React.useState(false)
+  const [statusError, setStatusError] = React.useState<string | null>(null)
+
+  const [webhook, setWebhook] = React.useState<WhatsAppWebhookStatus | null>(null)
+  const [webhookLoading, setWebhookLoading] = React.useState(false)
+
+  const statusNonceRef = React.useRef(0)
+  const webhookNonceRef = React.useRef(0)
+  const abortStatusRef = React.useRef<number | null>(null)
+  const abortWebhookRef = React.useRef<number | null>(null)
+  const isMountedRef = React.useRef(false)
+
+  React.useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  const notifyFallback = React.useCallback(
+    (title: string, message: string, variant?: "default" | "destructive") => {
+      if (variant === "destructive") {
+        try {
+          toast({ variant: "destructive", title, description: message, duration: 6000 })
+        } catch {
+          void 0
+        }
+      }
+    },
+    [toast]
+  )
+
+  const loadStatusBundle = React.useCallback(async () => {
+    const reqId = ++statusNonceRef.current
+    if (abortStatusRef.current) {
+      // Cancel any stale request update
+      abortStatusRef.current = reqId
+    }
+    setStatusLoading(true)
+    setStatusError(null)
+    try {
+      const bundle = await getWhatsAppStatus(notifyFallback)
+      if (reqId !== statusNonceRef.current || !isMountedRef.current) return
+      setConnection(bundle.connection)
+      setSecrets(bundle.secrets)
+      setStatusError(null)
+    } catch (err) {
+      if (reqId !== statusNonceRef.current || !isMountedRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      setStatusError(msg)
+      try {
+        toast({
+          variant: "destructive",
+          title: "WhatsApp status indisponible",
+          description: msg,
+          duration: 6000,
+        })
+      } catch {
+        void 0
+      }
+    } finally {
+      if (reqId === statusNonceRef.current && isMountedRef.current) {
+        setStatusLoading(false)
+      }
+    }
+  }, [notifyFallback, toast])
+
+  const loadWebhookBundle = React.useCallback(async () => {
+    const reqId = ++webhookNonceRef.current
+    setWebhookLoading(true)
+    try {
+      const wh = await getWhatsAppWebhookStatus(notifyFallback)
+      if (reqId !== webhookNonceRef.current || !isMountedRef.current) return
+      setWebhook(wh)
+    } catch (err) {
+      if (reqId !== webhookNonceRef.current || !isMountedRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      try {
+        toast({
+          variant: "destructive",
+          title: "WhatsApp webhook indisponible",
+          description: msg,
+          duration: 6000,
+        })
+      } catch {
+        void 0
+      }
+    } finally {
+      if (reqId === webhookNonceRef.current && isMountedRef.current) {
+        setWebhookLoading(false)
+      }
+    }
+  }, [notifyFallback, toast])
+
+  React.useEffect(() => {
+    void loadStatusBundle()
+  }, [loadStatusBundle])
+
+  React.useEffect(() => {
+    void loadWebhookBundle()
+  }, [loadWebhookBundle])
 
   const sectionItems: Array<{
     id: WaSectionId
@@ -1055,18 +1576,55 @@ export function WhatsAppBusinessSettings() {
     { id: "logs", label: "Message Logs", icon: ListOrdered, hint: "Delivery audit trail" },
   ]
 
+  const connectedState = !USE_BACKEND_API
+    ? "DEMO"
+    : statusLoading
+      ? "LOADING"
+      : statusError
+        ? "ERROR"
+        : connection?.connected
+          ? "CONNECTED"
+          : "NOT_CONFIGURED"
+
   return (
     <div className="flex h-full w-full flex-col gap-5">
       <div className="flex flex-wrap items-start gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-[15px] font-semibold leading-none">WhatsApp Business</h3>
-          <Badge variant="secondary" className="text-[10px]">
-            Meta Cloud API · Frontend demo
+          <Badge
+            variant="secondary"
+            className={cn(
+              "text-[10px]",
+              connectedState === "CONNECTED"
+                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                : connectedState === "LOADING"
+                  ? "bg-muted text-muted-foreground"
+                  : connectedState === "DEMO"
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                    : connectedState === "ERROR"
+                      ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
+                      : "bg-muted text-muted-foreground"
+            )}
+          >
+            {connectedState === "CONNECTED"
+              ? "Meta Cloud API · Connected"
+              : connectedState === "LOADING"
+                ? "Meta Cloud API · Loading…"
+                : connectedState === "DEMO"
+                  ? "Meta Cloud API · Frontend demo"
+                  : connectedState === "ERROR"
+                    ? "Meta Cloud API · API Error"
+                    : "Meta Cloud API · Not configured"}
           </Badge>
         </div>
         <div className="mt-1 w-full text-[11.5px] text-muted-foreground">
           Architecture: React → Django → Meta WhatsApp Cloud API. No Cartley, no Twilio, no intermediate provider.
           Backend (Django/Railway) stores all credentials and secrets.
+          {USE_BACKEND_API && (
+            <>
+              {" "}Aucun token Meta ne transite par le navigateur.
+            </>
+          )}
         </div>
       </div>
 
@@ -1074,6 +1632,9 @@ export function WhatsAppBusinessSettings() {
         value={section}
         onValueChange={(v) => setSection(v as WaSectionId)}
         className="flex h-full min-h-0 w-full flex-1 flex-col"
+        data-wa-root
+        data-wa-backend-api={USE_BACKEND_API ? "on" : "off"}
+        data-wa-state={connectedState}
       >
         <TabsList className="flex w-full flex-wrap gap-1 rounded-md border border-border bg-sidebar/40 p-1.5">
           {sectionItems.map((s) => (
@@ -1090,16 +1651,31 @@ export function WhatsAppBusinessSettings() {
 
         <div className="mt-3 flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
           <TabsContent value="connection" className="mt-0 h-full overflow-y-auto">
-            <ConnectionSection />
+            <ConnectionSection
+              connection={connection}
+              secrets={secrets}
+              statusLoading={statusLoading}
+              statusError={statusError}
+              apiEnabled={USE_BACKEND_API}
+              onRefreshStatus={loadStatusBundle}
+            />
           </TabsContent>
           <TabsContent value="templates" className="mt-0 h-full overflow-y-auto">
             <TemplatesSection />
           </TabsContent>
           <TabsContent value="automations" className="mt-0 h-full overflow-y-auto">
-            <AutomationsSection />
+            <AutomationsSection
+              apiEnabled={USE_BACKEND_API}
+              templatesReady={false /* Phase 2: connecter GET templates + vérifier au moins 1 APPROVED */}
+            />
           </TabsContent>
           <TabsContent value="webhooks" className="mt-0 h-full overflow-y-auto">
-            <WebhooksSection />
+            <WebhooksSection
+              webhook={webhook}
+              loading={webhookLoading}
+              apiEnabled={USE_BACKEND_API}
+              onRefresh={loadWebhookBundle}
+            />
           </TabsContent>
           <TabsContent value="logs" className="mt-0 h-full overflow-y-auto">
             <MessageLogsSection />

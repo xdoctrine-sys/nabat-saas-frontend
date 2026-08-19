@@ -1,0 +1,392 @@
+import {
+  apiFetch,
+  USE_BACKEND_API,
+  fallbackWarn,
+  type ApiRequestOptions,
+} from "./client"
+import type {
+  WhatsAppConnectionStatus,
+  WhatsAppBackendSecretStatus,
+  WhatsAppWebhookStatus,
+  WhatsAppWebhookEventType,
+} from "@/settings/whatsapp-settings"
+
+/* =========================================================================
+   RUNTIME SECURITY GUARD — WhatsApp secrets must NEVER reach the frontend.
+   VITE_WHATSAPP_ACCESS_TOKEN / VITE_WHATSAPP_APP_SECRET in .env are a
+   SECURITY VIOLATION and will be blocked at runtime with loud logs.
+   =======================================================================*/
+;(function runtimeWhatsAppSecretGuard() {
+  const env = import.meta.env as Record<string, unknown>
+  const forbiddenKeys = [
+    "VITE_WHATSAPP_ACCESS_TOKEN",
+    "VITE_WHATSAPP_APP_SECRET",
+    "VITE_WHATSAPP_WABA_ID",
+    "VITE_WHATSAPP_PHONE_NUMBER_ID",
+    "VITE_WHATSAPP_VERIFY_TOKEN",
+    "VITE_WHATSAPP_SYSTEM_USER_TOKEN",
+    "VITE_WHATSAPP_SIGNING_KEY",
+  ]
+  const violations: string[] = []
+  for (const k of forbiddenKeys) {
+    const v = env[k]
+    if (typeof v === "string" && v.trim().length > 0) {
+      violations.push(k)
+    }
+  }
+  if (violations.length > 0) {
+    // eslint-disable-next-line no-console
+    console.error(
+      "%c[SECURITY VIOLATION] WhatsApp secrets detected in frontend VITE env variables.",
+      "color:#fff;background:#c0392b;font-weight:bold;padding:4px 8px;border-radius:4px;"
+    )
+    // eslint-disable-next-line no-console
+    console.error(
+      "Keys present:",
+      violations,
+      "— DELETE THESE IMMEDIATELY from .env and CI secrets. Secrets belong on Django/Railway backend only."
+    )
+    try {
+      // Deafening dev warning: append to document body so it's impossible to miss.
+      if (typeof window !== "undefined" && typeof document !== "undefined") {
+        const banner = document.createElement("div")
+        banner.setAttribute("data-wa-secret-violation", "1")
+        banner.style.position = "fixed"
+        banner.style.top = "0"
+        banner.style.left = "0"
+        banner.style.right = "0"
+        banner.style.zIndex = "999999"
+        banner.style.background = "#b91c1c"
+        banner.style.color = "#fff"
+        banner.style.padding = "8px 16px"
+        banner.style.fontFamily = "monospace"
+        banner.style.fontSize = "12px"
+        banner.style.fontWeight = "bold"
+        banner.style.borderBottom = "2px solid #7f1d1d"
+        banner.textContent = `[SECURITY] Delete VITE_WHATSAPP_* secrets from frontend .env NOW → ${violations.join(", ")}`
+        document.documentElement.prepend(banner)
+      }
+    } catch {
+      // ignore DOM errors
+    }
+  }
+})()
+
+/* =========================================================================
+   BACKEND RAW TYPES (snake_case — exactly what Django returns)
+   =======================================================================*/
+
+export interface ApiWhatsAppSecretStatusRaw {
+  key: string
+  configured: boolean
+}
+
+export interface ApiWhatsAppStatusRaw {
+  connected: boolean
+  error_message?: string | null
+  webhook_configured: boolean
+  business_number?: string | null
+  waba_id_masked?: string | null
+  phone_number_id_masked?: string | null
+  meta_app_id_masked?: string | null
+  graph_api_version?: string | null
+  last_connected_at?: string | null
+  secrets_status?: ApiWhatsAppSecretStatusRaw[] | null
+}
+
+export interface ApiWhatsAppTestConnectionRaw {
+  success: boolean
+  message: string
+  tested_at?: string | null
+  connection_snapshot?: ApiWhatsAppStatusRaw | null
+}
+
+export interface ApiWhatsAppWebhookStatusRaw {
+  url: string
+  verification_status: string
+  last_received_at?: string | null
+  verify_token_masked?: string | null
+  events?: Partial<Record<WhatsAppWebhookEventType, boolean>> | null
+  health?: {
+    received_24h?: number | null
+    errors_24h?: number | null
+    signature_valid?: boolean | null
+  } | null
+}
+
+/* =========================================================================
+   MAPPERS — raw (snake_case) → UI (camelCase)
+   =======================================================================*/
+
+const ALLOWED_SECRET_KEYS: WhatsAppBackendSecretStatus["key"][] = [
+  "WHATSAPP_ACCESS_TOKEN",
+  "WHATSAPP_WABA_ID",
+  "WHATSAPP_PHONE_NUMBER_ID",
+  "WHATSAPP_APP_SECRET",
+  "WHATSAPP_VERIFY_TOKEN",
+]
+
+function mapSecretKey(rawKey: string): WhatsAppBackendSecretStatus["key"] | null {
+  const match = ALLOWED_SECRET_KEYS.find((k) => k.toLowerCase() === rawKey.toLowerCase())
+  return match ?? null
+}
+
+export function mapSecretsRawToUi(
+  raw: ApiWhatsAppSecretStatusRaw[] | null | undefined,
+  fallbacks: WhatsAppBackendSecretStatus[]
+): WhatsAppBackendSecretStatus[] {
+  if (!Array.isArray(raw) || raw.length === 0) return fallbacks
+  const fromApi = raw
+    .map((r) => {
+      const key = mapSecretKey(String(r.key ?? ""))
+      if (!key) return null
+      return { key, configured: Boolean(r.configured) }
+    })
+    .filter((x): x is WhatsAppBackendSecretStatus => !!x)
+  if (fromApi.length === 0) return fallbacks
+  // Backend may return a subset — merge with fallbacks so all 5 slots render.
+  const seen = new Set(fromApi.map((s) => s.key))
+  const merged = fromApi.slice()
+  for (const fb of fallbacks) if (!seen.has(fb.key)) merged.push(fb)
+  return merged
+}
+
+export function mapStatusRawToUi(
+  raw: ApiWhatsAppStatusRaw | null | undefined,
+  fallback: WhatsAppConnectionStatus
+): WhatsAppConnectionStatus {
+  if (!raw || typeof raw !== "object") return fallback
+  return {
+    connected: Boolean(raw.connected),
+    webhookConfigured: Boolean(raw.webhook_configured),
+    businessNumber: raw.business_number ?? undefined,
+    wabaIdMasked: raw.waba_id_masked ?? undefined,
+    phoneNumberIdMasked: raw.phone_number_id_masked ?? undefined,
+    metaAppIdMasked: raw.meta_app_id_masked ?? undefined,
+    graphApiVersion: raw.graph_api_version ?? fallback.graphApiVersion,
+    lastConnectedAt: raw.last_connected_at ?? undefined,
+  }
+}
+
+function mapVerificationStatus(
+  raw: string | null | undefined
+): WhatsAppWebhookStatus["verificationStatus"] {
+  switch (String(raw ?? "").toUpperCase()) {
+    case "VERIFIED":
+      return "VERIFIED"
+    case "PENDING":
+      return "PENDING"
+    case "FAILED":
+    case "ERROR":
+      return "FAILED"
+    default:
+      return "NOT_CONFIGURED"
+  }
+}
+
+export function mapWebhookRawToUi(
+  raw: ApiWhatsAppWebhookStatusRaw | null | undefined,
+  fallback: WhatsAppWebhookStatus
+): WhatsAppWebhookStatus {
+  if (!raw || typeof raw !== "object") return fallback
+  return {
+    url: String(raw.url ?? fallback.url),
+    verificationStatus: mapVerificationStatus(raw.verification_status),
+    lastReceivedAt: raw.last_received_at ?? undefined,
+    events: {
+      messages: Boolean(raw.events?.messages ?? fallback.events?.messages ?? false),
+      message_statuses: Boolean(
+        raw.events?.message_statuses ?? fallback.events?.message_statuses ?? false
+      ),
+      template_status_updates: Boolean(
+        raw.events?.template_status_updates ??
+          fallback.events?.template_status_updates ??
+          false
+      ),
+    },
+  }
+}
+
+/* =========================================================================
+   API CALLS
+   =======================================================================*/
+
+const SECRET_KEYS_ORDER: WhatsAppBackendSecretStatus["key"][] = [
+  "WHATSAPP_ACCESS_TOKEN",
+  "WHATSAPP_WABA_ID",
+  "WHATSAPP_PHONE_NUMBER_ID",
+  "WHATSAPP_APP_SECRET",
+  "WHATSAPP_VERIFY_TOKEN",
+]
+const DEFAULT_SECRETS_FALLBACK: WhatsAppBackendSecretStatus[] = SECRET_KEYS_ORDER.map(
+  (key) => ({ key, configured: false })
+)
+
+export interface WhatsAppStatusBundle {
+  connection: WhatsAppConnectionStatus
+  secrets: WhatsAppBackendSecretStatus[]
+}
+
+export async function getWhatsAppStatus(
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void,
+  opts?: ApiRequestOptions
+): Promise<WhatsAppStatusBundle> {
+  const fallbackConnection: WhatsAppConnectionStatus = {
+    connected: false,
+    webhookConfigured: false,
+    graphApiVersion: "v20.0",
+  }
+  if (!USE_BACKEND_API) {
+    return {
+      connection: fallbackConnection,
+      secrets: DEFAULT_SECRETS_FALLBACK.slice(),
+    }
+  }
+  try {
+    const raw = await apiFetch<ApiWhatsAppStatusRaw>("/saas/whatsapp/status/", {
+      method: "GET",
+      ...opts,
+    })
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:api] status ok", {
+          connected: raw?.connected,
+          webhook_configured: raw?.webhook_configured,
+          secrets_count: raw?.secrets_status?.length ?? 0,
+          has_error_message: Boolean(raw?.error_message),
+        })
+      } catch {
+        void 0
+      }
+    }
+    return {
+      connection: mapStatusRawToUi(raw, fallbackConnection),
+      secrets: mapSecretsRawToUi(raw?.secrets_status, DEFAULT_SECRETS_FALLBACK.slice()),
+    }
+  } catch (err) {
+    return fallbackWarn(
+      "WhatsApp Status",
+      {
+        connection: fallbackConnection,
+        secrets: DEFAULT_SECRETS_FALLBACK.slice(),
+      },
+      err,
+      notify
+    )
+  }
+}
+
+export interface WhatsAppTestConnectionResult {
+  success: boolean
+  message: string
+  testedAt: string | null
+  bundle?: WhatsAppStatusBundle | null
+  rawMessage?: string | null
+}
+
+export async function postTestConnection(
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void,
+  opts?: ApiRequestOptions
+): Promise<WhatsAppTestConnectionResult> {
+  if (!USE_BACKEND_API) {
+    return {
+      success: false,
+      message:
+        "Backend API désactivé (VITE_USE_BACKEND_API=false). Impossible de tester la connexion Meta.",
+      testedAt: null,
+    }
+  }
+  try {
+    const raw = await apiFetch<ApiWhatsAppTestConnectionRaw>(
+      "/saas/whatsapp/test-connection/",
+      {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: {} as any,
+        ...opts,
+      }
+    )
+    const success = Boolean(raw?.success)
+    const msg = String(raw?.message ?? (success ? "Test réussi." : "Test échoué."))
+    const snapshotBundle = raw?.connection_snapshot
+      ? {
+          connection: mapStatusRawToUi(raw.connection_snapshot, {
+            connected: false,
+            webhookConfigured: false,
+          }),
+          secrets: mapSecretsRawToUi(
+            raw.connection_snapshot.secrets_status,
+            DEFAULT_SECRETS_FALLBACK.slice()
+          ),
+        }
+      : null
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:api] test-connection", {
+          success,
+          message: msg.slice(0, 240),
+          has_snapshot: Boolean(snapshotBundle),
+        })
+      } catch {
+        void 0
+      }
+    }
+    return {
+      success,
+      message: msg,
+      testedAt: raw?.tested_at ?? null,
+      bundle: snapshotBundle,
+    }
+  } catch (err) {
+    const anyErr = err as any
+    const status = Number(anyErr?.status ?? 0) || 0
+    const detail =
+      anyErr?.responseBody && typeof anyErr.responseBody === "object"
+        ? (anyErr.responseBody as any).detail ?? null
+        : null
+    const baseMsg = detail ?? anyErr?.message ?? "Test de connexion impossible."
+    const message = status ? `${baseMsg} (HTTP ${status})` : baseMsg
+    void fallbackWarn("WhatsApp Test Connection", undefined as never, err, notify)
+    return {
+      success: false,
+      message,
+      testedAt: null,
+    }
+  }
+}
+
+export async function getWhatsAppWebhookStatus(
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void,
+  opts?: ApiRequestOptions
+): Promise<WhatsAppWebhookStatus> {
+  const fallback: WhatsAppWebhookStatus = {
+    url: "/api/webhooks/whatsapp/",
+    verificationStatus: "NOT_CONFIGURED",
+    events: {
+      messages: false,
+      message_statuses: false,
+      template_status_updates: false,
+    },
+  }
+  if (!USE_BACKEND_API) return fallback
+  try {
+    const raw = await apiFetch<ApiWhatsAppWebhookStatusRaw>(
+      "/saas/whatsapp/webhooks/status/",
+      { method: "GET", ...opts }
+    )
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:api] webhook status ok", {
+          verification_status: raw?.verification_status,
+          url_length: String(raw?.url ?? "").length,
+          has_last_received: Boolean(raw?.last_received_at),
+        })
+      } catch {
+        void 0
+      }
+    }
+    return mapWebhookRawToUi(raw, fallback)
+  } catch (err) {
+    return fallbackWarn("WhatsApp Webhook Status", fallback, err, notify)
+  }
+}
