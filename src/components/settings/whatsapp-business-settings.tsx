@@ -319,13 +319,21 @@ function ConnectionSection({
         secrets:
           secrets && secrets.length > 0
             ? (() => {
-                const byKey = new Map(secrets.map((s) => [s.key, s.configured]))
-                return optimisticBundle.secrets.map((os) => {
-                  if (!byKey.has(os.key) || byKey.get(os.key) !== os.configured) {
-                    byKey.set(os.key, os.configured)
-                  }
-                  return { key: os.key, configured: Boolean(byKey.get(os.key)) }
-                })
+                const byKey = new Map<string, WhatsAppBackendSecretStatus>(
+                  secrets.map((s) => [s.key, s])
+                )
+                for (const os of optimisticBundle.secrets) {
+                  const existing = byKey.get(os.key)
+                  const configured =
+                    existing?.configured !== undefined && existing.configured === os.configured
+                      ? existing.configured
+                      : os.configured
+                  const masked =
+                    (os.masked && os.masked.length > 0 ? os.masked : undefined) ??
+                    existing?.masked
+                  byKey.set(os.key, { key: os.key, configured: Boolean(configured), masked })
+                }
+                return Array.from(byKey.values())
               })()
             : optimisticBundle.secrets,
       }
@@ -698,12 +706,22 @@ function ConnectionSection({
                 className="flex items-start justify-between gap-3 rounded-md border border-border bg-background/60 px-3 py-2"
                 data-wa-secret={s.key}
                 data-wa-secret-configured={s.configured ? "true" : "false"}
+                data-wa-secret-has-masked={s.masked ? "true" : "false"}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 text-xs">
                     <Lock className="h-3.5 w-3.5 text-muted-foreground" />
                     <code className="font-mono text-[11px] tracking-tight truncate">{s.key}</code>
                   </div>
+                  {s.masked && s.masked.length > 0 ? (
+                    <div
+                      className="mt-1 font-mono text-[10.5px] tracking-tight truncate text-emerald-700 dark:text-emerald-300"
+                      title={s.masked}
+                      aria-label={`${s.key} masked preview`}
+                    >
+                      {s.masked}
+                    </div>
+                  ) : null}
                   <div className="text-[10px] text-muted-foreground mt-0.5">{secretsHint(s)}</div>
                 </div>
                 <Badge

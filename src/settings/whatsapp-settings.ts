@@ -115,6 +115,7 @@ export interface WhatsAppBackendSecretStatus {
     | "WHATSAPP_APP_SECRET"
     | "WHATSAPP_VERIFY_TOKEN"
   configured: boolean
+  masked?: string
 }
 
 export interface WhatsAppWebhookStatus {

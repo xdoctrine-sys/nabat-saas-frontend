@@ -78,7 +78,9 @@ import type {
 
 export interface ApiWhatsAppSecretStatusRaw {
   key: string
-  configured: boolean
+  present?: boolean | null
+  configured?: boolean | null
+  masked?: string | null
 }
 
 export interface ApiWhatsAppStatusRaw {
@@ -141,7 +143,18 @@ export function mapSecretsRawToUi(
     .map((r) => {
       const key = mapSecretKey(String(r.key ?? ""))
       if (!key) return null
-      return { key, configured: Boolean(r.configured) }
+      const present =
+        typeof r.present === "boolean"
+          ? r.present
+          : typeof r.configured === "boolean"
+            ? r.configured
+            : false
+      const maskedRaw = r.masked
+      const masked =
+        typeof maskedRaw === "string" && maskedRaw.trim().length > 0
+          ? maskedRaw
+          : undefined
+      return { key, configured: Boolean(present), masked }
     })
     .filter((x): x is WhatsAppBackendSecretStatus => !!x)
   if (fromApi.length === 0) return fallbacks
