@@ -215,7 +215,11 @@ function ConnectionSection({
     kind: "info" | "success" | "error"
     text: string
   } | null>(null)
-  const loadingStatusRef = React.useRef(false)
+  // Optimistic connection state after test-connection success — applied INSTANTLY
+  // then overridden by onRefreshStatus fresh GET /status/ call.
+  const [optimisticBundle, setOptimisticBundle] = React.useState<WhatsAppStatusBundle | null>(
+    null
+  )
 
   const handleTest = React.useCallback(async () => {
     if (!apiEnabled) {
@@ -255,12 +259,15 @@ function ConnectionSection({
         } catch {
           void 0
         }
+        // Apply snapshot IMMÉDIATEMENT (affichage instantané "Connected" + Last Connection)
         if (res.bundle) {
-          // Apply connection snapshot from test response immediately.
-          onRefreshStatus()
-        } else {
-          onRefreshStatus()
+          setOptimisticBundle({
+            connection: { ...res.bundle.connection },
+            secrets: res.bundle.secrets.slice(),
+          })
         }
+        // Puis appeler GET /status/ pour l'état le plus frais
+        void onRefreshStatus()
       } else {
         setTestResult({
           kind: "error",
@@ -276,7 +283,14 @@ function ConnectionSection({
         } catch {
           void 0
         }
-        onRefreshStatus()
+        if (res.bundle) {
+          setOptimisticBundle({
+            connection: { ...res.bundle.connection },
+            secrets: res.bundle.secrets.slice(),
+          })
+        }
+        // Refresh même en échec pour relire lastConnectedAt / error_message à jour
+        void onRefreshStatus()
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -296,19 +310,83 @@ function ConnectionSection({
     }
   }, [apiEnabled, onRefreshStatus, testRunning, toast])
 
-  const connectionData = connection ?? DEFAULT_WHATSAPP_CONNECTION
-  const secretsData =
-    secrets && secrets.length > 0 ? secrets : DEFAULT_WHATSAPP_BACKEND_SECRETS
+  // Merge props (root state) + optimistic bundle (test-connection response)
+  const merged = optimisticBundle
+    ? {
+        connection: connection
+          ? { ...connection, ...optimisticBundle.connection }
+          : optimisticBundle.connection,
+        secrets:
+          secrets && secrets.length > 0
+            ? (() => {
+                const byKey = new Map(secrets.map((s) => [s.key, s.configured]))
+                return optimisticBundle.secrets.map((os) => {
+                  if (!byKey.has(os.key) || byKey.get(os.key) !== os.configured) {
+                    byKey.set(os.key, os.configured)
+                  }
+                  return { key: os.key, configured: Boolean(byKey.get(os.key)) }
+                })
+              })()
+            : optimisticBundle.secrets,
+      }
+    : null
 
-  const connectedState = statusLoading
+  const connectionDataRaw = merged?.connection ?? connection ?? DEFAULT_WHATSAPP_CONNECTION
+  const secretsDataRaw =
+    (merged?.secrets && merged.secrets.length > 0 ? merged.secrets : null) ??
+    (secrets && secrets.length > 0 ? secrets : null) ??
+    DEFAULT_WHATSAPP_BACKEND_SECRETS
+
+  // Ensure type-safe with defaults (connectionStatus from mapper, always set here for comparisons)
+  const connectionData: WhatsAppConnectionStatus & {
+    connectionStatus: NonNullable<WhatsAppConnectionStatus["connectionStatus"]>
+  } = {
+    ...DEFAULT_WHATSAPP_CONNECTION,
+    ...connectionDataRaw,
+    connectionStatus: connectionDataRaw.connectionStatus ?? "NOT_CONFIGURED",
+  }
+  const secretsData = secretsDataRaw
+
+  type SectionState =
+    | "CONNECTED"
+    | "CONNECTED_PARTIAL"
+    | "LOADING"
+    | "DEMO"
+    | "ERROR"
+    | "NOT_CONFIGURED"
+
+  const connectedState: SectionState = statusLoading
     ? "LOADING"
     : !apiEnabled
       ? "DEMO"
       : statusError
         ? "ERROR"
-        : connectionData.connected
+        : connectionData.connectionStatus === "CONNECTED"
           ? "CONNECTED"
-          : "NOT_CONFIGURED"
+          : connectionData.connectionStatus === "CONNECTED_PARTIAL"
+            ? "CONNECTED_PARTIAL"
+            : connectionData.connectionStatus === "ERROR"
+              ? "ERROR"
+              : connectionData.connected
+                ? "CONNECTED_PARTIAL"
+                : "NOT_CONFIGURED"
+
+  const showPartialWarning =
+    apiEnabled &&
+    !statusLoading &&
+    connectedState === "CONNECTED_PARTIAL"
+
+  const partialMissing: string[] = []
+  if (showPartialWarning) {
+    const missing = secretsData.filter((s) => !s.configured).map((s) => s.key)
+    if (!connectionData.webhookConfigured) partialMissing.push("Webhook non configuré")
+    if (missing.length > 0) {
+      partialMissing.push(
+        `${missing.length} secret${missing.length > 1 ? "s" : ""} Railway absent${missing.length > 1 ? "s" : ""} : ${missing.join(", ")}`
+      )
+    }
+    if (connectionData.errorMessage) partialMissing.push(connectionData.errorMessage)
+  }
 
   const secretsHint = (s: WhatsAppBackendSecretStatus): string => {
     switch (s.key) {
@@ -324,6 +402,18 @@ function ConnectionSection({
         return "Meta System User Access Token"
     }
   }
+
+  // Derived labels for RowField — avoids "Not Configured" when status is connected (even partial)
+  const connectionLabel =
+    connectedState === "CONNECTED"
+      ? "Connected"
+      : connectedState === "CONNECTED_PARTIAL"
+        ? "Connected (partial setup)"
+        : connectedState === "DEMO"
+          ? "Demo — No backend"
+          : connectedState === "ERROR"
+            ? connectionData.errorMessage ?? "API Error"
+            : "Not Configured"
 
   return (
     <div className="flex flex-col gap-4">
@@ -347,18 +437,25 @@ function ConnectionSection({
                   "text-[10.5px]",
                   connectedState === "CONNECTED"
                     ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-                    : connectedState === "LOADING"
-                      ? "bg-muted text-muted-foreground"
-                      : connectedState === "DEMO"
-                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
-                        : connectedState === "ERROR"
-                          ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
-                          : "bg-muted text-muted-foreground"
+                    : connectedState === "CONNECTED_PARTIAL"
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                      : connectedState === "LOADING"
+                        ? "bg-muted text-muted-foreground"
+                        : connectedState === "DEMO"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                          : connectedState === "ERROR"
+                            ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
+                            : "bg-muted text-muted-foreground"
                 )}
               >
                 {connectedState === "CONNECTED" ? (
                   <>
                     <CheckCircle2 className="h-3 w-3" /> Connected
+                  </>
+                ) : connectedState === "CONNECTED_PARTIAL" ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3 opacity-90" /> Connected
+                    <span className="ml-1 opacity-80">(partial)</span>
                   </>
                 ) : connectedState === "LOADING" ? (
                   <>
@@ -392,6 +489,25 @@ function ConnectionSection({
             </div>
           </div>
         )}
+        {showPartialWarning && !statusError && (
+          <div className="rounded-md border border-amber-200/60 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div>
+                <div className="font-medium mb-0.5">
+                  {connectedState === "CONNECTED_PARTIAL"
+                    ? "Connexion Meta Cloud API établie — configuration incomplète."
+                    : "Configuration incomplète."}
+                </div>
+                <div className="opacity-90">
+                  {partialMissing.length > 0
+                    ? partialMissing.join(" — ")
+                    : "Webhook/App Secret not fully configured."}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
           {statusLoading ? (
             Array.from({ length: 8 }).map((_, i) => (
@@ -404,14 +520,11 @@ function ConnectionSection({
             <>
               <RowField
                 label="Connection Status"
-                value={
-                  connectedState === "CONNECTED"
-                    ? "Connected"
-                    : connectedState === "DEMO"
-                      ? "Demo — No backend"
-                      : connectedState === "ERROR"
-                        ? "API Error"
-                        : "Not Configured"
+                value={connectionLabel}
+                hint={
+                  connectedState === "CONNECTED_PARTIAL"
+                    ? "L'API Meta répond, mais certains secrets Railway ou le webhook sont manquants."
+                    : undefined
                 }
               />
               <RowField
@@ -448,7 +561,21 @@ function ConnectionSection({
               />
               <RowField
                 label="Last Connection"
-                value={connectionData.lastConnectedAt ? formatDate(connectionData.lastConnectedAt) : "—"}
+                value={
+                  connectedState === "CONNECTED" || connectedState === "CONNECTED_PARTIAL"
+                    ? connectionData.lastConnectedAt
+                      ? formatDate(connectionData.lastConnectedAt)
+                      : "Aucune date (juste connecté)"
+                    : connectionData.lastConnectedAt
+                      ? formatDate(connectionData.lastConnectedAt)
+                      : "—"
+                }
+                hint={
+                  !connectionData.lastConnectedAt &&
+                  (connectedState === "CONNECTED" || connectedState === "CONNECTED_PARTIAL")
+                    ? "Le test de connexion vient de réussir — le champ sera renseigné au prochain GET /status/."
+                    : undefined
+                }
               />
             </>
           )}
@@ -479,17 +606,26 @@ function ConnectionSection({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={onRefreshStatus}
-            disabled={statusLoading}
+            onClick={() => {
+              // Clear optimistic on manual refresh to avoid stale overlay data.
+              setOptimisticBundle(null)
+              onRefreshStatus()
+            }}
+            disabled={statusLoading || testRunning}
             className="h-8 px-2 text-[11px]"
             aria-label="Refresh WhatsApp status"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", statusLoading && "animate-spin")} />
+            <RefreshCw
+              className={cn(
+                "h-3.5 w-3.5",
+                (statusLoading || testRunning) && "animate-spin"
+              )}
+            />
           </Button>
           <div className="text-[11px] text-muted-foreground">
             {apiEnabled ? (
               <>
-                Backend route : <code className="rounded bg-muted px-1">GET /api/saas/whatsapp/status/</code>
+                Backend routes : <code className="rounded bg-muted px-1">GET /status/</code>, <code className="rounded bg-muted px-1">POST /test-connection/</code>
               </>
             ) : (
               <>
@@ -1576,15 +1712,29 @@ export function WhatsAppBusinessSettings() {
     { id: "logs", label: "Message Logs", icon: ListOrdered, hint: "Delivery audit trail" },
   ]
 
-  const connectedState = !USE_BACKEND_API
+  const connectionUi = connection ?? DEFAULT_WHATSAPP_CONNECTION
+  const secretsUi =
+    secrets && secrets.length > 0 ? secrets : DEFAULT_WHATSAPP_BACKEND_SECRETS
+
+  const missingSecrets = secretsUi.filter((s) => !s.configured).map((s) => s.key)
+  const webhookMissing = !connectionUi.webhookConfigured
+
+  type HeaderState = "CONNECTED" | "CONNECTED_PARTIAL" | "LOADING" | "DEMO" | "ERROR" | "NOT_CONFIGURED"
+  const connectedState: HeaderState = !USE_BACKEND_API
     ? "DEMO"
     : statusLoading
       ? "LOADING"
       : statusError
         ? "ERROR"
-        : connection?.connected
+        : connectionUi.connectionStatus === "CONNECTED"
           ? "CONNECTED"
-          : "NOT_CONFIGURED"
+          : connectionUi.connectionStatus === "CONNECTED_PARTIAL"
+            ? "CONNECTED_PARTIAL"
+            : connectionUi.connectionStatus === "ERROR"
+              ? "ERROR"
+              : connectionUi.connected
+                ? "CONNECTED_PARTIAL"
+                : "NOT_CONFIGURED"
 
   return (
     <div className="flex h-full w-full flex-col gap-5">
@@ -1597,24 +1747,28 @@ export function WhatsAppBusinessSettings() {
               "text-[10px]",
               connectedState === "CONNECTED"
                 ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-                : connectedState === "LOADING"
-                  ? "bg-muted text-muted-foreground"
-                  : connectedState === "DEMO"
-                    ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
-                    : connectedState === "ERROR"
-                      ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
-                      : "bg-muted text-muted-foreground"
+                : connectedState === "CONNECTED_PARTIAL"
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                  : connectedState === "LOADING"
+                    ? "bg-muted text-muted-foreground"
+                    : connectedState === "DEMO"
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+                      : connectedState === "ERROR"
+                        ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
+                        : "bg-muted text-muted-foreground"
             )}
           >
             {connectedState === "CONNECTED"
               ? "Meta Cloud API · Connected"
-              : connectedState === "LOADING"
-                ? "Meta Cloud API · Loading…"
-                : connectedState === "DEMO"
-                  ? "Meta Cloud API · Frontend demo"
-                  : connectedState === "ERROR"
-                    ? "Meta Cloud API · API Error"
-                    : "Meta Cloud API · Not configured"}
+              : connectedState === "CONNECTED_PARTIAL"
+                ? "Meta Cloud API · Connected (partial)"
+                : connectedState === "LOADING"
+                  ? "Meta Cloud API · Loading…"
+                  : connectedState === "DEMO"
+                    ? "Meta Cloud API · Frontend demo"
+                    : connectedState === "ERROR"
+                      ? "Meta Cloud API · API Error"
+                      : "Meta Cloud API · Not configured"}
           </Badge>
         </div>
         <div className="mt-1 w-full text-[11.5px] text-muted-foreground">
@@ -1626,6 +1780,27 @@ export function WhatsAppBusinessSettings() {
             </>
           )}
         </div>
+        {connectedState === "CONNECTED_PARTIAL" && USE_BACKEND_API && (
+          <div className="w-full rounded-md border border-amber-200/60 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div>
+                <div className="font-medium mb-0.5">
+                  Connexion établie, mais configuration incomplète.
+                </div>
+                <div className="opacity-90">
+                  {[
+                    webhookMissing && "Webhook non configuré",
+                    missingSecrets.length > 0 &&
+                      `${missingSecrets.length} secret${missingSecrets.length > 1 ? "s" : ""} Railway absent${missingSecrets.length > 1 ? "s" : ""} : ${missingSecrets.join(", ")}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" — ")}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <Tabs

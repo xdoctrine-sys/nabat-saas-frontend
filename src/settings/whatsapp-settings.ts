@@ -103,6 +103,8 @@ export interface WhatsAppConnectionStatus {
   graphApiVersion?: string
   webhookConfigured: boolean
   lastConnectedAt?: string
+  connectionStatus?: "CONNECTED" | "CONNECTED_PARTIAL" | "NOT_CONFIGURED" | "ERROR" | "UNKNOWN"
+  errorMessage?: string
 }
 
 export interface WhatsAppBackendSecretStatus {
@@ -144,6 +146,8 @@ export const DEFAULT_WHATSAPP_CONNECTION: WhatsAppConnectionStatus = {
   graphApiVersion: "v20.0",
   webhookConfigured: false,
   lastConnectedAt: undefined,
+  connectionStatus: "NOT_CONFIGURED",
+  errorMessage: undefined,
 }
 
 export const DEFAULT_WHATSAPP_BACKEND_SECRETS: WhatsAppBackendSecretStatus[] = [

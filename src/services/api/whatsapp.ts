@@ -83,6 +83,7 @@ export interface ApiWhatsAppSecretStatusRaw {
 
 export interface ApiWhatsAppStatusRaw {
   connected: boolean
+  connection_status?: string | null
   error_message?: string | null
   webhook_configured: boolean
   business_number?: string | null
@@ -151,13 +152,52 @@ export function mapSecretsRawToUi(
   return merged
 }
 
+export type DerivedConnectionStatus = NonNullable<
+  WhatsAppConnectionStatus["connectionStatus"]
+>
+
+function deriveConnectionStatus(
+  raw: ApiWhatsAppStatusRaw,
+  secrets: WhatsAppBackendSecretStatus[]
+): DerivedConnectionStatus {
+  // Highest priority: backend string field (source of truth per bug report).
+  const csRaw = String(raw.connection_status ?? "").toLowerCase().trim()
+  if (csRaw === "connected") {
+    // Check if partially configured (warning state).
+    const fullyConfigured = secrets.every((s) => s.configured)
+    if (fullyConfigured && Boolean(raw.webhook_configured)) return "CONNECTED"
+    return "CONNECTED_PARTIAL"
+  }
+  if (csRaw === "connected_partial" || csRaw === "partial" || csRaw === "degraded") {
+    return "CONNECTED_PARTIAL"
+  }
+  if (csRaw === "error" || csRaw === "failed" || csRaw === "disconnected") {
+    return "ERROR"
+  }
+  if (csRaw === "not_configured" || csRaw === "unconfigured") {
+    return "NOT_CONFIGURED"
+  }
+  // Fallback: derive from boolean fields.
+  if (Boolean(raw.connected)) {
+    const fullyConfigured = secrets.every((s) => s.configured)
+    if (fullyConfigured && Boolean(raw.webhook_configured)) return "CONNECTED"
+    return "CONNECTED_PARTIAL"
+  }
+  if (raw.error_message) return "ERROR"
+  return "NOT_CONFIGURED"
+}
+
 export function mapStatusRawToUi(
   raw: ApiWhatsAppStatusRaw | null | undefined,
-  fallback: WhatsAppConnectionStatus
+  fallback: WhatsAppConnectionStatus,
+  secrets: WhatsAppBackendSecretStatus[] = []
 ): WhatsAppConnectionStatus {
   if (!raw || typeof raw !== "object") return fallback
+  const connectionStatus = deriveConnectionStatus(raw, secrets)
   return {
-    connected: Boolean(raw.connected),
+    connected: Boolean(raw.connected) || connectionStatus === "CONNECTED" || connectionStatus === "CONNECTED_PARTIAL",
+    connectionStatus,
+    errorMessage: raw.error_message ?? undefined,
     webhookConfigured: Boolean(raw.webhook_configured),
     businessNumber: raw.business_number ?? undefined,
     wabaIdMasked: raw.waba_id_masked ?? undefined,
@@ -235,6 +275,7 @@ export async function getWhatsAppStatus(
     connected: false,
     webhookConfigured: false,
     graphApiVersion: "v20.0",
+    connectionStatus: "NOT_CONFIGURED",
   }
   if (!USE_BACKEND_API) {
     return {
@@ -247,22 +288,24 @@ export async function getWhatsAppStatus(
       method: "GET",
       ...opts,
     })
+    const secrets = mapSecretsRawToUi(raw?.secrets_status, DEFAULT_SECRETS_FALLBACK.slice())
+    const connection = mapStatusRawToUi(raw, fallbackConnection, secrets)
     if (typeof console !== "undefined") {
       try {
         console.info("[wa:api] status ok", {
-          connected: raw?.connected,
+          connection_status: raw?.connection_status ?? null,
+          bool_connected: raw?.connected,
+          derived: connection.connectionStatus,
           webhook_configured: raw?.webhook_configured,
-          secrets_count: raw?.secrets_status?.length ?? 0,
-          has_error_message: Boolean(raw?.error_message),
+          secrets_count: secrets.length,
+          secrets_configured: secrets.filter((s) => s.configured).length,
+          has_error_message: Boolean(connection.errorMessage),
         })
       } catch {
         void 0
       }
     }
-    return {
-      connection: mapStatusRawToUi(raw, fallbackConnection),
-      secrets: mapSecretsRawToUi(raw?.secrets_status, DEFAULT_SECRETS_FALLBACK.slice()),
-    }
+    return { connection, secrets }
   } catch (err) {
     return fallbackWarn(
       "WhatsApp Status",
@@ -308,23 +351,29 @@ export async function postTestConnection(
     )
     const success = Boolean(raw?.success)
     const msg = String(raw?.message ?? (success ? "Test réussi." : "Test échoué."))
-    const snapshotBundle = raw?.connection_snapshot
-      ? {
-          connection: mapStatusRawToUi(raw.connection_snapshot, {
-            connected: false,
-            webhookConfigured: false,
-          }),
-          secrets: mapSecretsRawToUi(
-            raw.connection_snapshot.secrets_status,
+    const snapRaw = raw?.connection_snapshot
+    const snapshotBundle: WhatsAppStatusBundle | null = snapRaw
+      ? (() => {
+          const snapSecrets = mapSecretsRawToUi(
+            snapRaw.secrets_status,
             DEFAULT_SECRETS_FALLBACK.slice()
-          ),
-        }
+          )
+          return {
+            connection: mapStatusRawToUi(
+              snapRaw,
+              { connected: false, webhookConfigured: false, connectionStatus: "NOT_CONFIGURED" },
+              snapSecrets
+            ),
+            secrets: snapSecrets,
+          }
+        })()
       : null
     if (typeof console !== "undefined") {
       try {
         console.info("[wa:api] test-connection", {
           success,
           message: msg.slice(0, 240),
+          snapshot_status: snapshotBundle?.connection.connectionStatus ?? null,
           has_snapshot: Boolean(snapshotBundle),
         })
       } catch {
