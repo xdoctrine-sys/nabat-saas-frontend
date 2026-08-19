@@ -1,29 +1,63 @@
-import { Package, Minus, Plus, Trash2, X } from "lucide-react"
+import { Package, Minus, Plus, Trash2, X, ImageOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn, formatQarNumber } from "@/lib/utils"
 import type { DemoOrderLineItem } from "@/data/demo-order-details"
-import { DEMO_PRODUCTS } from "@/data/demo-products"
-import { imageForProduct } from "@/data/demo-products"
+import * as React from "react"
 
-export interface OrderItemsSectionProps {
-  lines: DemoOrderLineItem[]
-  editing?: boolean
-  onQuantityChange?: (lineId: string, qty: number) => void
-  onRemoveLine?: (lineId: string) => void
-  onToggleAddon?: (lineId: string) => void
-  onChangeAddon?: (lineId: string) => void
-  onAddProduct?: () => void
-  onRemoveAddon?: (lineId: string, addonProductId: string) => void
-  onAddAddon?: (lineId: string) => void
-  className?: string
+function resolveThumb(url: unknown, name: string): string | null {
+  if (typeof url === "string") {
+    const s = url.trim()
+    if (s) return s
+  }
+  return null
 }
 
-const img = (p: string): string => {
-  const found = DEMO_PRODUCTS.find((x) => x.name.toLowerCase() === p.toLowerCase())
-  return found
-    ? imageForProduct(found)
-    : `https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=${encodeURIComponent(`${p} plant product photo square`)}&image_size=square_hd`
+function PlaceholderTile({ alt, size = "md" }: { alt: string; size?: "sm" | "md" }) {
+  const dims = size === "sm" ? "h-5 w-5" : "h-10 w-10"
+  const wrap = size === "sm" ? "h-6 w-6" : "h-16 w-16 sm:h-14 sm:w-14"
+  return (
+    <div
+      role="img"
+      aria-label={alt ? `${alt} — no image` : "No image"}
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-accent/70 text-muted-foreground",
+        wrap
+      )}
+    >
+      <ImageOff className={cn(dims)} />
+    </div>
+  )
+}
+
+function OrderItemImage({
+  src,
+  alt,
+  size = "md",
+}: {
+  src: string | null | undefined
+  alt: string
+  size?: "sm" | "md"
+}) {
+  const [errored, setErrored] = React.useState(false)
+  const effective = errored ? null : resolveThumb(src, alt)
+  React.useEffect(() => {
+    setErrored(false)
+  }, [src])
+  if (!effective) return <PlaceholderTile alt={alt} size={size} />
+  return (
+    <img
+      src={effective}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setErrored(true)}
+      className={cn(
+        "shrink-0 rounded-md border border-sidebar-border object-cover bg-sidebar-accent",
+        size === "sm" ? "h-6 w-6" : "h-16 w-16 sm:h-14 sm:w-14"
+      )}
+    />
+  )
 }
 
 export function OrderItemsSection({
@@ -62,19 +96,14 @@ export function OrderItemsSection({
       </div>
       <div className="flex flex-col gap-3 p-4 sm:p-6">
         {lines.map((line) => {
-          const thumb = img(line.productName)
           return (
             <div
               key={line.lineId}
               className="flex flex-col gap-3 rounded-lg border border-sidebar-border bg-background p-3 text-foreground shadow-sm sm:flex-row sm:items-start"
             >
-              <img
-                src={thumb}
+              <OrderItemImage
+                src={(line as unknown as { image?: string | null }).image}
                 alt={line.productName}
-                className="h-16 w-16 shrink-0 rounded-md border border-sidebar-border object-cover bg-sidebar-accent sm:h-14 sm:w-14"
-                onError={(e) => {
-                  ;(e.currentTarget as HTMLImageElement).style.visibility = "hidden"
-                }}
               />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <div className="flex gap-2 sm:gap-3">
@@ -85,9 +114,14 @@ export function OrderItemsSection({
                         {line.addons.map((a) => (
                           <span
                             key={a.productId}
-                            className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
                           >
-                            + {a.productName}
+                            <OrderItemImage
+                              src={(a as unknown as { image?: string | null }).image}
+                              alt={a.productName}
+                              size="sm"
+                            />
+                            <span className="truncate max-w-[180px]">+ {a.productName}</span>
                             {editing && (
                               <button
                                 type="button"

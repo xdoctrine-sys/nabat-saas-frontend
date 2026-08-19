@@ -13,6 +13,7 @@ import {
   USE_BACKEND_API,
   fallbackWarn,
   isPaginated,
+  API_BASE_URL,
 } from "./client"
 import type {
   ApiCreateOrderAddress,
@@ -26,6 +27,48 @@ import type {
   ApiTimelineEventRaw,
 } from "./types"
 import { textFromLocalized as safeText } from "./products"
+
+function resolveMediaUrl(url: unknown): string | null {
+  if (url == null) return null
+  const s = typeof url === "string" ? url.trim() : String(url).trim()
+  if (!s) return null
+  if (/^https?:\/\//i.test(s)) return s
+  const base = (API_BASE_URL ?? "").replace(/\/+$/, "")
+  if (!base) return s.startsWith("/") ? s : `/${s}`
+  return s.startsWith("/") ? `${base}${s}` : `${base}/${s}`
+}
+
+function pickImageFromObject(obj: unknown): string | null {
+  if (!obj || typeof obj !== "object") return null
+  const o = obj as Record<string, unknown>
+  const candidates: unknown[] = [
+    o.imageWebp,
+    o.image_webp,
+    o.image,
+    o.thumbnail,
+    o.cover_image,
+    o.coverImage,
+    o.productImage,
+    o.product_image,
+  ]
+  const nestedProduct = o.product
+  if (nestedProduct && typeof nestedProduct === "object") {
+    const p = nestedProduct as Record<string, unknown>
+    candidates.push(
+      p.image_webp,
+      p.imageWebp,
+      p.image,
+      p.thumbnail,
+      p.cover_image,
+      p.coverImage
+    )
+  }
+  for (const c of candidates) {
+    const r = resolveMediaUrl(c)
+    if (r) return r
+  }
+  return null
+}
 
 const BACKEND_TO_FRONTEND_STATUS: Record<ApiOrderStatus | string, OrderStatus> = {
   new_order: "New",
@@ -148,7 +191,14 @@ function parseLines(
   productName: string
   unitPrice: number
   quantity: number
-  addons: Array<{ id?: string; productId: string; productName: string; price: number; quantity: number }>
+  addons: Array<{
+    id?: string
+    productId: string
+    productName: string
+    price: number
+    quantity: number
+    image?: string | null
+  }>
   lineTotal: number
   image?: string | null
 }> {
@@ -159,7 +209,7 @@ function parseLines(
   return arr
     .map((entry, idx) => {
       if (!entry || typeof entry !== "object") return null
-      const it = entry as ApiOrderItemRaw
+      const it = entry as ApiOrderItemRaw & Record<string, unknown>
       const productId = String(it.productId ?? it.product_id ?? `item-${idx}`)
       const productName =
         safeText(
@@ -174,7 +224,7 @@ function parseLines(
       )
       const addons = Array.isArray(addonsRaw)
         ? addonsRaw.map((aRaw, aidx) => {
-            const a = aRaw as ApiOrderAddonRaw
+            const a = aRaw as ApiOrderAddonRaw & Record<string, unknown>
             const aName = safeText(
               a.productName ?? a.product_name ?? a.name ?? a.name_en ?? a.name_ar ?? null,
               `Add-on ${aidx + 1}`
@@ -188,6 +238,7 @@ function parseLines(
               productName: aName,
               price: toNumber(a.price ?? a.unit_price, 0),
               quantity: toNumber(a.quantity ?? 1, 1),
+              image: pickImageFromObject(a),
             }
           })
         : []
@@ -203,7 +254,7 @@ function parseLines(
         quantity,
         addons,
         lineTotal,
-        image: (it.image ?? it.product_image ?? null) as string | null,
+        image: pickImageFromObject(it),
       }
     })
     .filter((x): x is NonNullable<typeof x> => x !== null)

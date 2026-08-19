@@ -6,6 +6,7 @@ export interface CartLineAddon {
   price: number
   imagePrompt: string
   quantity: number
+  image?: string | null
 }
 
 export const addonFromProduct = (p: DemoProduct, quantity: number = 1): CartLineAddon => ({

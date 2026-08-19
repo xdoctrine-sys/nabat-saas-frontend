@@ -21,6 +21,7 @@ export interface InvoiceLineItem {
   unitPrice: number
   addons: CartLineAddon[]
   lineTotal: number
+  image?: string | null
 }
 
 export interface CreatedOrder {
