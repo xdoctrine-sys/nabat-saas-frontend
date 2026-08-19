@@ -1,9 +1,9 @@
 import {
   apiFetch,
+  apiFetchNoBody,
   USE_BACKEND_API,
   fallbackWarn,
   buildUrl,
-  API_TIMEOUT_MS,
   type ApiRequestOptions,
 } from "./client"
 import type {
@@ -346,6 +346,9 @@ export async function postTestConnection(
   notify?: (title: string, message: string, variant?: "default" | "destructive") => void,
   opts?: ApiRequestOptions
 ): Promise<WhatsAppTestConnectionResult> {
+  // SAFE defaults — NEVER read opts.x directly without null-coalescing first.
+  const safeOpts: ApiRequestOptions = opts ?? {}
+
   if (!USE_BACKEND_API) {
     return {
       success: false,
@@ -354,10 +357,13 @@ export async function postTestConnection(
       testedAt: null,
     }
   }
-  try {
-    const url = buildUrl("/saas/whatsapp/test-connection/")
 
-    // TEMPORARY SAFE DIAGNOSTIC LOG — never contains secrets
+  const path = "/saas/whatsapp/test-connection/"
+  try {
+    const url = buildUrl(path)
+
+    // TEMPORARY SAFE DIAGNOSTIC LOG — never contains secrets.
+    // All values are literal booleans.
     if (typeof console !== "undefined") {
       try {
         console.info("[wa:test-connection]", {
@@ -372,123 +378,125 @@ export async function postTestConnection(
       }
     }
 
-    // Simple fetch — NO body, NO Content-Type, NO Authorization header.
-    // This avoids CORS preflight (OPTIONS request). Django authenticates
-    // via session cookie because credentials: "include".
-    const controller = new AbortController()
-    const timeoutMs = opts?.timeoutMs ?? API_TIMEOUT_MS
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    try {
-      const resp = await fetch(url, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          Accept: "application/json",
-        },
-        signal: opts?.signal && typeof AbortSignal.any === "function"
-          ? (AbortSignal as any).any([opts.signal, controller.signal])
-          : opts.signal ?? controller.signal,
-      })
+    // SAFE apiFetchNoBody call — handles:
+    //  • no body
+    //  • no Content-Type (no preflight OPTIONS)
+    //  • credentials: "include" (session cookie auth, default of helper)
+    //  • withAuth: false (NO Authorization header → avoids preflight)
+    //  • timeout + signal safe internally
+    //  • response parse + ApiError throw on non-2xx
+    const raw = await apiFetchNoBody<ApiWhatsAppTestConnectionRaw>(path, {
+      method: "POST",
+      // Honor any caller overrides (signal / timeoutMs / query etc)
+      ...safeOpts,
+      // Credentials override: force "include" (session cookie Django)
+      credentials: "include",
+    })
 
-      const isJson =
-        resp.headers.get("content-type")?.toLowerCase().includes("application/json") ?? false
-      let body: unknown = undefined
-      if (resp.status !== 204) {
-        const text = await resp.text()
-        if (text && isJson) {
-          try {
-            body = JSON.parse(text)
-          } catch {
-            body = { detail: text }
+    const success = Boolean(raw?.success)
+    const msg = String(raw?.message ?? (success ? "Test réussi." : "Test échoué."))
+    const snapRaw = raw?.connection_snapshot
+    const snapshotBundle: WhatsAppStatusBundle | null = snapRaw
+      ? (() => {
+          const snapSecrets = mapSecretsRawToUi(
+            snapRaw.secrets_status,
+            DEFAULT_SECRETS_FALLBACK.slice()
+          )
+          return {
+            connection: mapStatusRawToUi(
+              snapRaw,
+              { connected: false, webhookConfigured: false, connectionStatus: "NOT_CONFIGURED" },
+              snapSecrets
+            ),
+            secrets: snapSecrets,
           }
-        } else if (text) {
-          body = text
-        }
-      }
+        })()
+      : null
 
-      // Show REAL error if response is not OK (do NOT fake success)
-      if (!resp.ok) {
-        const anyBody = body as any
-        const detail =
-          anyBody && typeof anyBody === "object"
-            ? anyBody.detail ?? anyBody.message ?? null
-            : null
-        const baseMsg =
-          detail ??
-          (typeof body === "string" ? body : null) ??
-          `Test de connexion échoué (HTTP ${resp.status} ${resp.statusText}).`
-        const msg = `Test de connexion échoué : ${baseMsg} (HTTP ${resp.status})`
-        if (typeof notify === "function") {
-          try {
-            notify("WhatsApp Test Failed", msg, "destructive")
-          } catch {
-            void 0
-          }
-        }
-        return {
-          success: false,
-          message: msg,
-          testedAt: null,
-          rawMessage: typeof anyBody?.detail === "string" ? anyBody.detail : undefined,
-        }
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:api] test-connection", {
+          success,
+          httpStatus: 200,
+          message: msg.slice(0, 240),
+          snapshot_status: snapshotBundle?.connection.connectionStatus ?? null,
+          has_snapshot: Boolean(snapshotBundle),
+        })
+      } catch {
+        void 0
       }
+    }
 
-      const raw = (body ?? {}) as ApiWhatsAppTestConnectionRaw
-      const success = Boolean(raw?.success)
-      const msg = String(raw?.message ?? (success ? "Test réussi." : "Test échoué."))
-      const snapRaw = raw?.connection_snapshot
-      const snapshotBundle: WhatsAppStatusBundle | null = snapRaw
-        ? (() => {
-            const snapSecrets = mapSecretsRawToUi(
-              snapRaw.secrets_status,
-              DEFAULT_SECRETS_FALLBACK.slice()
-            )
-            return {
-              connection: mapStatusRawToUi(
-                snapRaw,
-                { connected: false, webhookConfigured: false, connectionStatus: "NOT_CONFIGURED" },
-                snapSecrets
-              ),
-              secrets: snapSecrets,
-            }
-          })()
-        : null
-      if (typeof console !== "undefined") {
-        try {
-          console.info("[wa:api] test-connection", {
-            success,
-            httpStatus: resp.status,
-            message: msg.slice(0, 240),
-            snapshot_status: snapshotBundle?.connection.connectionStatus ?? null,
-            has_snapshot: Boolean(snapshotBundle),
-          })
-        } catch {
-          void 0
-        }
-      }
-      return {
-        success,
-        message: msg,
-        testedAt: raw?.tested_at ?? null,
-        bundle: snapshotBundle,
-        rawMessage: typeof raw?.message === "string" ? raw.message : undefined,
-      }
-    } finally {
-      clearTimeout(timer)
+    return {
+      success,
+      message: msg,
+      testedAt: raw?.tested_at ?? null,
+      bundle: snapshotBundle,
+      rawMessage: typeof raw?.message === "string" ? raw.message : undefined,
     }
   } catch (err) {
     const anyErr = err as any
+
+    // --- PREVENT frontend bug class fallback mock: if it's a TypeError from our own code,
+    // (e.g. missing safe option handling) — still show the REAL error message,
+    // NOT a disguised "backend unreachable" fallback. Return an explicit frontend
+    // client error label + the underlying err.message as the detail.
+    const isFrontendBug =
+      anyErr instanceof TypeError ||
+      (typeof anyErr?.message === "string" &&
+        /cannot read properties|is not a function|undefined/i.test(String(anyErr.message)))
+
     const isAbort =
       anyErr?.name === "AbortError" || (anyErr as DOMException)?.name === "AbortError"
-    const baseMsg = isAbort
-      ? `Délai d'attente dépassé (${Math.round((opts?.timeoutMs ?? API_TIMEOUT_MS) / 1000)}s). Vérifiez CORS ou le backend Django.`
-      : anyErr?.message ?? "Test de connexion impossible."
+
+    const detailFromBackend =
+      anyErr?.responseBody && typeof anyErr.responseBody === "object"
+        ? (anyErr.responseBody as any).detail ??
+          (anyErr.responseBody as any).message ??
+          null
+        : typeof anyErr?.body === "string"
+          ? anyErr.body
+          : null
+
+    let baseMsg: string
+    if (isFrontendBug) {
+      // --- Exigence #9 du rapport : NE PAS fallback mock. Afficher ERREUR REELLE.
+      const realMsg = String(anyErr?.message ?? String(err))
+      baseMsg = `Frontend API client error: missing safe options handling — ${realMsg}`
+    } else if (isAbort) {
+      baseMsg = "Délai d'attente dépassé. Vérifiez CORS ou le backend Django."
+    } else if (typeof anyErr?.status === "number" && anyErr.status >= 400) {
+      baseMsg =
+        detailFromBackend ??
+        String(anyErr?.message ?? `HTTP ${String(anyErr.status)} — Test de connexion échoué.`)
+    } else {
+      baseMsg = detailFromBackend ?? String(anyErr?.message ?? "Test de connexion impossible.")
+    }
     const message = String(baseMsg)
-    void fallbackWarn("WhatsApp Test Connection", undefined as never, err, notify)
+
+    // Still route ApiError-level network failures through fallbackWarn so toast +
+    // warn log, but DO NOT swallow the real error message above.
+    if (!isFrontendBug) {
+      void fallbackWarn("WhatsApp Test Connection", undefined as never, err, notify)
+    }
+
+    if (typeof notify === "function") {
+      try {
+        notify(
+          isFrontendBug ? "Frontend API Client Error" : "WhatsApp Test Failed",
+          message,
+          "destructive"
+        )
+      } catch {
+        void 0
+      }
+    }
+
     return {
       success: false,
       message,
       testedAt: null,
+      rawMessage: detailFromBackend ?? undefined,
     }
   }
 }

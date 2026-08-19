@@ -23,6 +23,13 @@ export interface ApiRequestOptions extends RequestInit {
   signal?: AbortSignal
   /** Inclure Authorization token (défaut true) pour appels authentifiés. */
   withAuth?: boolean
+  /**
+   * Si true : NE JAMAIS ajouter Content-Type: application/json, même si body est fourni
+   * (ou si body est absent). Permet d'éviter le preflight CORS OPTIONS sur des
+   * endpoints qui acceptent des POST "simples" sans JSON.
+   * Défaut : false.
+   */
+  skipJsonContentType?: boolean
 }
 
 export class ApiError extends Error {
@@ -94,22 +101,33 @@ export async function apiFetch<T = unknown>(
     throw new ApiError(503, path, "VITE_API_BASE_URL is not set")
   }
 
+  // SAFE destructuring — ALWAYS fall back to {} even if options was accidentally undefined.
+  const safeOpts: ApiRequestOptions = options ?? {}
   const {
     timeoutMs = API_TIMEOUT_MS,
     query,
     headers,
     signal: userSignal,
     withAuth = true,
+    skipJsonContentType = false,
     ...initRest
-  } = options
+  } = safeOpts
 
+  // Prevent frontend code crash if someone passed undefined signal accidentally.
+  // AbortController is created per-call (timeout) — combined with any user signal if defined.
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
-  const combinedSignal: AbortSignal | undefined =
-    userSignal && typeof AbortSignal.any === "function"
-      ? (AbortSignal as any).any([userSignal, controller.signal])
-      : userSignal ?? controller.signal
+  let combinedSignal: AbortSignal | undefined
+  if (userSignal && typeof AbortSignal.any === "function") {
+    try {
+      combinedSignal = (AbortSignal as any).any([userSignal, controller.signal])
+    } catch {
+      combinedSignal = userSignal
+    }
+  } else {
+    combinedSignal = userSignal ?? controller.signal
+  }
 
   try {
     const url = buildUrl(path, query)
@@ -129,19 +147,27 @@ export async function apiFetch<T = unknown>(
       }
     }
 
-    if (initRest.body && !(initRest.body instanceof FormData) && typeof initRest.body !== "string") {
-      if (!mergedHeaders.has("Content-Type")) {
+    const hasBody =
+      initRest.body !== undefined &&
+      initRest.body !== null &&
+      !(initRest.body instanceof FormData) &&
+      typeof initRest.body !== "string"
+
+    if (hasBody) {
+      if (!skipJsonContentType && !mergedHeaders.has("Content-Type")) {
         mergedHeaders.set("Content-Type", "application/json")
       }
       if (typeof console !== "undefined") {
         try {
           const cloneBody = initRest.body
-          const payloadString = typeof cloneBody === "object" ? JSON.stringify(cloneBody) : String(cloneBody)
+          const payloadString =
+            typeof cloneBody === "object" ? JSON.stringify(cloneBody) : String(cloneBody)
           console.info("[apiFetch] request", {
             path,
             method: (initRest.method || "GET").toUpperCase(),
             contentType: mergedHeaders.get("content-type") ?? null,
-            payload: payloadString,
+            skipJsonContentType: Boolean(skipJsonContentType),
+            payloadLength: payloadString.length,
           })
         } catch {
           void 0
@@ -149,23 +175,25 @@ export async function apiFetch<T = unknown>(
       }
       initRest.body = JSON.stringify(initRest.body)
     }
-    if (
-      initRest.body &&
-      !(initRest.body instanceof FormData) &&
-      typeof initRest.body !== "string" &&
-      !mergedHeaders.has("Content-Type")
-    ) {
-      mergedHeaders.set("Content-Type", "application/json")
+
+    // Final safety: NEVER add Content-Type: application/json if skipJsonContentType === true
+    if (skipJsonContentType) {
+      mergedHeaders.delete("Content-Type")
     }
 
-    const credentialsValue: RequestCredentials | undefined = mergedHeaders.has("Authorization")
-      ? undefined
-      : (initRest as any).credentials ?? undefined
+    const credentialsOverride: RequestCredentials | undefined = (initRest as any).credentials
+    // Default credentials behavior:
+    // - If user explicitly set credentials → honor it (allows "include" for session cookie auth)
+    // - Else if Authorization present → omit
+    // - Else → same-origin
+    const credentialsValue: RequestCredentials | undefined =
+      credentialsOverride ??
+      (mergedHeaders.has("Authorization") ? "omit" : "same-origin")
 
     const resp = await fetch(url, {
       ...initRest,
       headers: mergedHeaders,
-      credentials: credentialsValue ?? (withAuth ? "omit" : "same-origin"),
+      credentials: credentialsValue,
       signal: combinedSignal,
     })
 
@@ -184,8 +212,8 @@ export async function apiFetch<T = unknown>(
               status: resp.status,
               statusText: resp.statusText,
               contentType: contentType ?? null,
-              bodyText: text,
               isJson,
+              bodyTextLength: text.length,
             })
           } catch {
             void 0
@@ -249,6 +277,41 @@ export async function apiFetch<T = unknown>(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Helper pour envoyer une requête "simple" (pas de preflight CORS) SANS body
+ * et SANS Content-Type: application/json.
+ *
+ * Spécialement pour des endpoints comme POST /test-connection/ où le body
+ * est inutile (backend teste juste ses variables d'environnement) mais où
+ * ajouter Content-Type: application/json ou un body {} déclencherait un
+ * OPTIONS preflight qui peut casser CORS.
+ *
+ * Garantit :
+ *  - method: POST (défaut, surchargeable)
+ *  - headers: { Accept: "application/json" } SEULEMENT
+ *  - credentials: "include" (envoie cookies de session Django)
+ *  - pas de Content-Type
+ *  - pas de body
+ *  - timeout + gestion d'erreur identiques à apiFetch
+ */
+export async function apiFetchNoBody<T = unknown>(
+  path: string,
+  options: Omit<ApiRequestOptions, "body" | "skipJsonContentType"> = {}
+): Promise<T> {
+  const safeOpts: ApiRequestOptions = options ?? {}
+  const explicitCredentials: RequestCredentials | undefined = (safeOpts as any).credentials
+  return apiFetch<T>(path, {
+    ...safeOpts,
+    // FORCER "no body" + "no content-type JSON header"
+    body: undefined,
+    skipJsonContentType: true,
+    // credentials override: DEFAULT "include" pour cet helper (session cookie auth)
+    credentials: explicitCredentials ?? "include",
+    // Ne PAS envoyer Authorization Token header → évite preflight CORS
+    withAuth: safeOpts.withAuth ?? false,
+  })
 }
 
 export function isPaginated<T>(v: unknown): v is ApiPaginated<T> {
