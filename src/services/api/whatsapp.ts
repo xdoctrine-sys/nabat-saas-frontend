@@ -139,8 +139,8 @@ export function mapSecretsRawToUi(
   fallbacks: WhatsAppBackendSecretStatus[]
 ): WhatsAppBackendSecretStatus[] {
   if (!Array.isArray(raw) || raw.length === 0) return fallbacks
-  const fromApi = raw
-    .map((r) => {
+  const fromApi: WhatsAppBackendSecretStatus[] = raw
+    .map((r): WhatsAppBackendSecretStatus | null => {
       const key = mapSecretKey(String(r.key ?? ""))
       if (!key) return null
       const present =
