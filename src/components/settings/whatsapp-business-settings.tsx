@@ -60,6 +60,10 @@ import {
 import { cn } from "@/lib/utils"
 import { USE_BACKEND_API } from "@/services/api/client"
 import {
+  fetchMeWithSession,
+  type BackendSessionCheckResult,
+} from "@/services/api/auth"
+import {
   getWhatsAppStatus,
   postTestConnection,
   getWhatsAppWebhookStatus,
@@ -199,6 +203,16 @@ interface ConnectionSectionProps {
   statusError: string | null
   apiEnabled: boolean
   onRefreshStatus: () => void
+  /** True si le bouton Test Connection a déjà retourné un 401 backend_session_missing. */
+  testConnection401Flag: boolean
+  /** Met à jour le flag 401 (appelé depuis le handleTest interne). */
+  onSetTestConnection401: (value: boolean) => void
+  /** Dernier résultat du bouton "Check Backend Session" (null si jamais cliqué). */
+  backendSessionCheck: BackendSessionCheckResult | null
+  /** Loading pendant Check Backend Session. */
+  backendSessionLoading: boolean
+  /** Handler du bouton "Check Backend Session". */
+  onCheckBackendSession: () => void
 }
 
 function ConnectionSection({
@@ -208,6 +222,11 @@ function ConnectionSection({
   statusError,
   apiEnabled,
   onRefreshStatus,
+  testConnection401Flag,
+  onSetTestConnection401,
+  backendSessionCheck,
+  backendSessionLoading,
+  onCheckBackendSession,
 }: ConnectionSectionProps) {
   const { toast } = useToast()
   const [testRunning, setTestRunning] = React.useState(false)
@@ -246,6 +265,7 @@ function ConnectionSection({
         }
       })
       if (res.success) {
+        onSetTestConnection401(false)
         setTestResult({
           kind: "success",
           text: res.message || "Connexion Meta Cloud API réussie.",
@@ -269,6 +289,9 @@ function ConnectionSection({
         // Puis appeler GET /status/ pour l'état le plus frais
         void onRefreshStatus()
       } else {
+        if (res.backendSessionMissing === true) {
+          onSetTestConnection401(true)
+        }
         setTestResult({
           kind: "error",
           text: res.message || "Test de connexion échoué.",
@@ -276,7 +299,10 @@ function ConnectionSection({
         try {
           toast({
             variant: "destructive",
-            title: "WhatsApp Test Failed",
+            title:
+              res.backendSessionMissing === true
+                ? "WhatsApp Backend Session Missing"
+                : "WhatsApp Test Failed",
             description: res.message || "Test de connexion échoué.",
             duration: 7000,
           })
@@ -630,10 +656,31 @@ function ConnectionSection({
               )}
             />
           </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onCheckBackendSession}
+            disabled={backendSessionLoading || statusLoading || testRunning || !apiEnabled}
+            className="h-8 px-2.5 text-[11px]"
+            data-wa-action="check-backend-session"
+          >
+            {backendSessionLoading ? (
+              <>
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                Checking…
+              </>
+            ) : (
+              <>
+                <Shield className="mr-1.5 h-3.5 w-3.5" />
+                Check Backend Session
+              </>
+            )}
+          </Button>
           <div className="text-[11px] text-muted-foreground">
             {apiEnabled ? (
               <>
-                Backend routes : <code className="rounded bg-muted px-1">GET /status/</code>, <code className="rounded bg-muted px-1">POST /test-connection/</code>
+                Backend routes : <code className="rounded bg-muted px-1">GET /status/</code>, <code className="rounded bg-muted px-1">POST /test-connection/</code>, <code className="rounded bg-muted px-1">GET /auth/me/</code>
               </>
             ) : (
               <>
@@ -642,6 +689,58 @@ function ConnectionSection({
             )}
           </div>
         </div>
+        {/* EXIGENCE #8 : Afficher Backend Staff Session Connected / Missing si le check a été lancé */}
+        {backendSessionCheck ? (
+          <div
+            className={cn(
+              "mt-2 flex flex-wrap items-center gap-2 rounded-md border p-2 text-[11px]",
+              backendSessionCheck.ok
+                ? "border-emerald-200/60 bg-emerald-50/60 text-emerald-900 dark:border-emerald-700/40 dark:bg-emerald-500/10 dark:text-emerald-200"
+                : "border-amber-200/60 bg-amber-50/60 text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200"
+            )}
+            data-wa-session={backendSessionCheck.ok ? "connected" : "missing"}
+          >
+            <Badge
+              variant="secondary"
+              className={cn(
+                "text-[10.5px]",
+                backendSessionCheck.ok
+                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  : "bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+              )}
+            >
+              {backendSessionCheck.ok
+                ? backendSessionCheck.superuser
+                  ? "Backend Superuser Session: Connected"
+                  : "Backend Staff Session: Connected"
+                : "Backend Staff Session: Missing"}
+            </Badge>
+            <span className="opacity-90">{backendSessionCheck.message}</span>
+            {typeof backendSessionCheck.status === "number" && (
+              <span className="ml-auto font-mono text-[10.5px] opacity-70">
+                HTTP {String(backendSessionCheck.status)}
+              </span>
+            )}
+          </div>
+        ) : null}
+        {/* EXIGENCE #5 : Warning si status marche MAIS test-connection a retourné 401 session staff manquant */}
+        {testConnection401Flag && !statusLoading && !statusError && apiEnabled ? (
+          <div className="mt-2 rounded-md border border-amber-200/60 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 dark:border-amber-700/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div>
+                <div className="font-medium mb-0.5">
+                  Frontend is loaded, but backend Django session is missing.
+                </div>
+                <div className="opacity-90">
+                  WhatsApp test-connection demande un cookie session STAFF Django. Connectez-vous à
+                  https://nabat.online/admin (Django Admin) avec un compte staff/superuser, puis
+                  réessayez. Votre token SaaS frontend est valide (aucun logout automatique).
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
         {testResult && (
           <div
             className={cn(
@@ -1621,6 +1720,12 @@ export function WhatsAppBusinessSettings() {
   const [webhook, setWebhook] = React.useState<WhatsAppWebhookStatus | null>(null)
   const [webhookLoading, setWebhookLoading] = React.useState(false)
 
+  // --- Diagnostics 401 / session Django STAFF cookie
+  const [testConnection401Flag, setTestConnection401Flag] = React.useState(false)
+  const [backendSessionCheck, setBackendSessionCheck] =
+    React.useState<BackendSessionCheckResult | null>(null)
+  const [backendSessionLoading, setBackendSessionLoading] = React.useState(false)
+
   const statusNonceRef = React.useRef(0)
   const webhookNonceRef = React.useRef(0)
   const abortStatusRef = React.useRef<number | null>(null)
@@ -1646,6 +1751,58 @@ export function WhatsAppBusinessSettings() {
     },
     [toast]
   )
+
+  const handleSetTestConnection401 = React.useCallback((value: boolean) => {
+    if (!isMountedRef.current) return
+    setTestConnection401Flag(Boolean(value))
+  }, [])
+
+  const handleCheckBackendSession = React.useCallback(async () => {
+    if (!isMountedRef.current) return
+    setBackendSessionLoading(true)
+    try {
+      const res = await fetchMeWithSession()
+      if (!isMountedRef.current) return
+      setBackendSessionCheck(res)
+      // Toast explicite feedback utilisateur
+      try {
+        toast({
+          variant: res.ok ? "default" : "destructive",
+          title: res.ok ? "Backend Staff Session Connected" : "Backend Staff Session Missing",
+          description: res.message,
+          duration: 5000,
+        })
+      } catch {
+        void 0
+      }
+      // Si le check est OK → ça veut dire la session staff est présente → on peut clear
+      // resetter le flag 401 de test-connection, car si 401 n'est maintenant plus normal.
+      if (res.ok) setTestConnection401Flag(false)
+    } catch (err) {
+      if (!isMountedRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      setBackendSessionCheck({
+        ok: false,
+        staff: false,
+        superuser: false,
+        message: `Check failed : ${msg}`,
+        status: null,
+        raw: null,
+      })
+      try {
+        toast({
+          variant: "destructive",
+          title: "Backend Staff Session Check Failed",
+          description: msg,
+          duration: 6000,
+        })
+      } catch {
+        void 0
+      }
+    } finally {
+      if (isMountedRef.current) setBackendSessionLoading(false)
+    }
+  }, [toast])
 
   const loadStatusBundle = React.useCallback(async () => {
     const reqId = ++statusNonceRef.current
@@ -1819,6 +1976,37 @@ export function WhatsAppBusinessSettings() {
             </div>
           </div>
         )}
+        {/* EXIGENCE #5 : Warning si status OK MAIS test-connection a retourné 401 session Django staff manquant */}
+        {testConnection401Flag &&
+          !statusLoading &&
+          !statusError &&
+          USE_BACKEND_API &&
+          connectedState !== "ERROR" ? (
+            <div className="w-full rounded-md border border-amber-300/70 bg-amber-50/80 p-2.5 text-[11px] text-amber-900 dark:border-amber-600/40 dark:bg-amber-500/10 dark:text-amber-200 shadow-sm">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+                <div>
+                  <div className="font-semibold mb-0.5">
+                    Frontend is loaded, but backend Django session is missing.
+                  </div>
+                  <div className="opacity-95">
+                    WhatsApp /api/saas/whatsapp/test-connection/ est un endpoint STAFF qui nécessite
+                    un cookie de session Django Admin. Votre token SaaS frontend est VALIDE (aucun
+                    logout automatique), mais vous devez également ouvrir{" "}
+                    <a
+                      href="https://nabat.online/admin"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-2 font-medium"
+                    >
+                      https://nabat.online/admin
+                    </a>{" "}
+                    et vous connecter avec un compte <em>staff</em> ou <em>superuser</em> Django.
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
       </div>
 
       <Tabs
@@ -1851,6 +2039,11 @@ export function WhatsAppBusinessSettings() {
               statusError={statusError}
               apiEnabled={USE_BACKEND_API}
               onRefreshStatus={loadStatusBundle}
+              testConnection401Flag={testConnection401Flag}
+              onSetTestConnection401={handleSetTestConnection401}
+              backendSessionCheck={backendSessionCheck}
+              backendSessionLoading={backendSessionLoading}
+              onCheckBackendSession={handleCheckBackendSession}
             />
           </TabsContent>
           <TabsContent value="templates" className="mt-0 h-full overflow-y-auto">

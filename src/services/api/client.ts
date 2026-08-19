@@ -30,6 +30,22 @@ export interface ApiRequestOptions extends RequestInit {
    * Défaut : false.
    */
   skipJsonContentType?: boolean
+  /**
+   * Contrôle la déconnexion automatique (clear localStorage token + redirect /login)
+   * quand l'appel API retourne HTTP 401 Unauthorized.
+   *
+   * - true : l'appel déclenche le logout global si 401.
+   * - false (défaut) : 401 SEULMENT lève une ApiError. Aucun effet de bord global.
+   *
+   * Exception : L'endpoint GET /auth/me/ déclenche toujours le logout si 401
+   * (c'est l'appel qui teste le token SaaS), SAUF si logoutOn401 explicitement false.
+   * Exception 2 : Si le backend retourne { auth_expired: true } dans la réponse,
+   * le logout est toujours déclenché (backend informe explicitement que c'est grave).
+   *
+   * Défaut : false (CONTRAINTE — ne plus déconnecter l'utilisateur SaaS sur un
+   * simple 401 d'un endpoint feature / staff-session-only).
+   */
+  logoutOn401?: boolean
 }
 
 export class ApiError extends Error {
@@ -110,6 +126,7 @@ export async function apiFetch<T = unknown>(
     signal: userSignal,
     withAuth = true,
     skipJsonContentType = false,
+    logoutOn401 = false,
     ...initRest
   } = safeOpts
 
@@ -251,17 +268,80 @@ export async function apiFetch<T = unknown>(
     }
 
     if (resp.status === 401) {
-      // Session token invalide / expiré
-      if (withAuth) clearStoredAuth()
-      const cb = onUnauthorizedCallback
-      // Defer pour ne pas bloquer le throw de l'appelant
-      queueMicrotask(() => {
-        try {
-          cb?.()
-        } catch {
-          /* ignore */
+      // Detect explicit backend flag "auth_expired: true" (body may be obj / array / string)
+      let backendAuthExpired = false
+      try {
+        if (
+          body &&
+          typeof body === "object" &&
+          !Array.isArray(body) &&
+          (body as any).auth_expired === true
+        ) {
+          backendAuthExpired = true
         }
-      })
+      } catch {
+        backendAuthExpired = false
+      }
+
+      // Whitelist pattern: call is GET /auth/me/ (the SaaS Token health endpoint)
+      const method = String(initRest.method ?? "GET").toUpperCase()
+      const cleanPath = String(path).replace(/^\/+|\/+$/g, "")
+      const isAuthMe =
+        /auth\/me\/?$/.test(cleanPath) && (method === "GET" || method === "HEAD")
+
+      // 3 conditions to trigger global logout + redirect /login (EXIGENCE #2):
+      //   1. Caller explicitly set logoutOn401=true, OR
+      //   2. This is the whitelisted GET /auth/me/ call AND caller did not
+      //      explicitly disable logout with logoutOn401=false, OR
+      //   3. Backend explicitly returned { auth_expired: true }.
+      const shouldLogoutGlobally =
+        logoutOn401 === true ||
+        backendAuthExpired === true ||
+        (isAuthMe && !(logoutOn401 === false))
+
+      if (typeof console !== "undefined") {
+        try {
+          console.info("[apiFetch] 401 decision", {
+            path,
+            method,
+            isAuthMe,
+            backendAuthExpired,
+            callerOption_logoutOn401: logoutOn401,
+            withAuth,
+            shouldLogoutGlobally,
+          })
+        } catch {
+          void 0
+        }
+      }
+
+      if (shouldLogoutGlobally) {
+        // Token SaaS invalide / expiré / backend dit auth_expired
+        if (withAuth) clearStoredAuth()
+        const cb = onUnauthorizedCallback
+        // Defer pour ne pas bloquer le throw de l'appelant
+        queueMicrotask(() => {
+          try {
+            cb?.()
+          } catch {
+            /* ignore */
+          }
+        })
+      } else {
+        // 401 feature endpoint (e.g. Django staff-session only /test-connection/)
+        // → NE PAS clearStoredAuth, NE PAS redirect /login.
+        // Just throw ApiError as any other HTTP error; callers show toast.
+        if (typeof console !== "undefined") {
+          try {
+            console.info(
+              "[apiFetch] 401 ignored (no global logout): feature endpoint with missing backend auth context",
+              { path, method, withAuth }
+            )
+          } catch {
+            void 0
+          }
+        }
+      }
     }
 
     if (!resp.ok) {

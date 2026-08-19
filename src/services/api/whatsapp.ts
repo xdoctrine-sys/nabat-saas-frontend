@@ -340,6 +340,10 @@ export interface WhatsAppTestConnectionResult {
   testedAt: string | null
   bundle?: WhatsAppStatusBundle | null
   rawMessage?: string | null
+  /** Status HTTP de la réponse (si erreur). Null si succès ou réseau. */
+  httpStatus?: number | null
+  /** True si échec car session cookie STAFF Django absente (401). */
+  backendSessionMissing?: boolean
 }
 
 export async function postTestConnection(
@@ -385,13 +389,98 @@ export async function postTestConnection(
     //  • withAuth: false (NO Authorization header → avoids preflight)
     //  • timeout + signal safe internally
     //  • response parse + ApiError throw on non-2xx
-    const raw = await apiFetchNoBody<ApiWhatsAppTestConnectionRaw>(path, {
-      method: "POST",
-      // Honor any caller overrides (signal / timeoutMs / query etc)
-      ...safeOpts,
-      // Credentials override: force "include" (session cookie Django)
-      credentials: "include",
-    })
+    //  • logoutOn401: false (NE PAS déconnecter SaaS token si 401 Django session)
+    //  • skipJsonContentType: true (implicite via helper, explicitons quand même)
+    let raw: ApiWhatsAppTestConnectionRaw
+    try {
+      raw = await apiFetchNoBody<ApiWhatsAppTestConnectionRaw>(path, {
+        method: "POST",
+        // Honor any caller overrides (signal / timeoutMs / query etc)
+        ...safeOpts,
+        // Credentials override: force "include" (session cookie Django staff)
+        credentials: "include",
+        // Explicitement NO global logout sur un 401 de cet endpoint.
+        // 401 = la session cookie STAFF Django manque (indépendant du SaaS Token DRF).
+        logoutOn401: false,
+        // Explicitement NO Authorization SaaS Token (masquerait le manque de session Django).
+        withAuth: false,
+      })
+    } catch (rawErr) {
+      const anyErr = rawErr as any
+      const errStatus = rawErr instanceof ApiError ? rawErr.status : (anyErr as any)?.status ?? null
+      const errMessage =
+        rawErr instanceof ApiError
+          ? rawErr.message
+          : String(anyErr?.message ?? String(rawErr ?? "Unknown error"))
+      const is401 = errStatus === 401
+
+      // EXIGENCE #6 : Safe diagnostic log — JAMAIS afficher cookie.
+      if (typeof console !== "undefined") {
+        try {
+          console.info("[wa:test-auth]", {
+            hasCookieHeaderKnown: false,
+            status: errStatus,
+            reason: is401
+              ? "backend_session_missing"
+              : errStatus && errStatus >= 400 && errStatus < 500
+                ? "client_error"
+                : errStatus && errStatus >= 500
+                  ? "server_error"
+                  : "network_or_fetch_error",
+            message: errMessage.slice(0, 240),
+          })
+        } catch {
+          void 0
+        }
+      }
+
+      let baseMsg: string
+      if (is401) {
+        // EXIGENCE #4 : Afficher un toast CLAIR spécifique.
+        // Ne PAS vider localStorage auth, ne PAS redirect /login (garanti par logoutOn401=false).
+        baseMsg =
+          "Backend session missing. Please login with Django staff session (https://nabat.online/admin ou Django Admin staff login)."
+      } else if (typeof errStatus === "number" && errStatus >= 500) {
+        const detail =
+          rawErr instanceof ApiError &&
+          rawErr.responseBody &&
+          typeof rawErr.responseBody === "object" &&
+          !Array.isArray(rawErr.responseBody)
+            ? (rawErr.responseBody as any).detail ??
+              (rawErr.responseBody as any).message ??
+              null
+            : null
+        baseMsg = detail
+          ? `Erreur backend (HTTP ${String(errStatus)}) — ${String(detail)}`
+          : `Erreur backend (HTTP ${String(errStatus)}). Consultez les logs Django.`
+      } else {
+        baseMsg = errMessage
+      }
+      const message = String(baseMsg)
+
+      if (typeof notify === "function") {
+        try {
+          notify(
+            is401 ? "WhatsApp Backend Session Missing" : "WhatsApp Test Failed",
+            message,
+            "destructive"
+          )
+        } catch {
+          void 0
+        }
+      }
+
+      // EXIGENCE #9 : PLUS de fallback mock sur ce bouton.
+      // Retourner l'erreur RÉELLE du backend sans fallback demo.
+      return {
+        success: false,
+        message,
+        testedAt: null,
+        rawMessage: message,
+        httpStatus: errStatus,
+        backendSessionMissing: is401,
+      }
+    }
 
     const success = Boolean(raw?.success)
     const msg = String(raw?.message ?? (success ? "Test réussi." : "Test échoué."))
@@ -448,6 +537,8 @@ export async function postTestConnection(
 
     const isAbort =
       anyErr?.name === "AbortError" || (anyErr as DOMException)?.name === "AbortError"
+    const errStatus = err instanceof ApiError ? err.status : (anyErr as any)?.status ?? null
+    const is401 = errStatus === 401
 
     const detailFromBackend =
       anyErr?.responseBody && typeof anyErr.responseBody === "object"
@@ -458,32 +549,58 @@ export async function postTestConnection(
           ? anyErr.body
           : null
 
+    // Safe diagnostic log for unexpected outer catch too.
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:test-auth] (outer catch)", {
+          hasCookieHeaderKnown: false,
+          status: errStatus,
+          reason: is401
+            ? "backend_session_missing"
+            : isFrontendBug
+              ? "frontend_code_error"
+              : isAbort
+                ? "timeout"
+                : "unexpected_error",
+          message: String(anyErr?.message ?? "").slice(0, 240),
+        })
+      } catch {
+        void 0
+      }
+    }
+
     let baseMsg: string
     if (isFrontendBug) {
-      // --- Exigence #9 du rapport : NE PAS fallback mock. Afficher ERREUR REELLE.
       const realMsg = String(anyErr?.message ?? String(err))
       baseMsg = `Frontend API client error: missing safe options handling — ${realMsg}`
+    } else if (is401) {
+      baseMsg =
+        "Backend session missing. Please login with Django staff session (https://nabat.online/admin ou Django Admin staff login)."
     } else if (isAbort) {
       baseMsg = "Délai d'attente dépassé. Vérifiez CORS ou le backend Django."
-    } else if (typeof anyErr?.status === "number" && anyErr.status >= 400) {
+    } else if (typeof errStatus === "number" && errStatus >= 500) {
+      baseMsg = detailFromBackend
+        ? `Erreur backend (HTTP ${String(errStatus)}) — ${String(detailFromBackend)}`
+        : `Erreur backend (HTTP ${String(errStatus)}). Consultez les logs Django.`
+    } else if (typeof errStatus === "number" && errStatus >= 400) {
       baseMsg =
         detailFromBackend ??
-        String(anyErr?.message ?? `HTTP ${String(anyErr.status)} — Test de connexion échoué.`)
+        String(anyErr?.message ?? `HTTP ${String(errStatus)} — Test de connexion échoué.`)
     } else {
       baseMsg = detailFromBackend ?? String(anyErr?.message ?? "Test de connexion impossible.")
     }
     const message = String(baseMsg)
 
-    // Still route ApiError-level network failures through fallbackWarn so toast +
-    // warn log, but DO NOT swallow the real error message above.
-    if (!isFrontendBug) {
-      void fallbackWarn("WhatsApp Test Connection", undefined as never, err, notify)
-    }
-
+    // EXIGENCE #9 : PLUS de fallback mock / fallbackWarn sur ce bouton.
+    // Afficher erreur réelle seulement.
     if (typeof notify === "function") {
       try {
         notify(
-          isFrontendBug ? "Frontend API Client Error" : "WhatsApp Test Failed",
+          is401
+            ? "WhatsApp Backend Session Missing"
+            : isFrontendBug
+              ? "Frontend API Client Error"
+              : "WhatsApp Test Failed",
           message,
           "destructive"
         )
@@ -496,7 +613,9 @@ export async function postTestConnection(
       success: false,
       message,
       testedAt: null,
-      rawMessage: detailFromBackend ?? undefined,
+      rawMessage: detailFromBackend ?? message,
+      httpStatus: errStatus,
+      backendSessionMissing: is401,
     }
   }
 }

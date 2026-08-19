@@ -7,6 +7,7 @@ import {
   setStoredToken,
   clearStoredAuth,
   ApiError,
+  type ApiRequestOptions,
 } from "./client"
 import type { ApiCurrentUser, ApiCurrentUserRaw, ApiUserRole } from "./types"
 
@@ -137,6 +138,8 @@ export async function backendLogin(
       withAuth: false,
       body: JSON.stringify(payload),
       headers: { "Content-Type": "application/json" },
+      // Login call may legitimately return 401 (bad credentials) — NEVER global logout on this path.
+      logoutOn401: false,
     })
     const token = extractLoginToken(resp)
     if (!token) {
@@ -156,6 +159,34 @@ export async function backendLogin(
         }
       : { name: username, email: username }
     persistDemoUser(demo)
+
+    // Exigence #7 : Après login success, tester GET /api/auth/me/ avec credentials:
+    // "include" pour vérifier que la session cookie Django STAFF est bien aussi
+    // présente (indépendante du SaaS Token DRF).
+    // Best-effort, ne casse pas le login si le check échoue.
+    try {
+      const backendSessionOk = await fetchMeWithSession()
+      if (typeof console !== "undefined") {
+        try {
+          console.info("[auth:login] post-login backend session check", {
+            success: backendSessionOk.ok,
+            staff: backendSessionOk.staff,
+            message: backendSessionOk.message,
+          })
+        } catch {
+          void 0
+        }
+      }
+    } catch (postLoginErr) {
+      if (typeof console !== "undefined") {
+        try {
+          console.warn("[auth:login] post-login session check failed (non-fatal)", postLoginErr)
+        } catch {
+          void 0
+        }
+      }
+    }
+
     return { success: true, kind: "backend", token, user: demo, raw: normalized }
   } catch (err) {
     if (err instanceof ApiError) {
@@ -209,6 +240,125 @@ export async function backendLogout(): Promise<void> {
   }
   clearStoredAuth()
   clearDemoUserStorage()
+}
+
+export type BackendSessionCheckResult = {
+  ok: boolean
+  staff: boolean
+  superuser: boolean
+  /** Si false, raison lisible (ex: "Backend session missing") */
+  message: string
+  /** Status HTTP réel de la réponse */
+  status: number | null
+  raw: ApiCurrentUser | null
+}
+
+/**
+ * Check de session cookie Django staff DIRECT (PAS SaaS Token DRF).
+ *
+ * Appelle GET /auth/me/ en forçant :
+ *  - credentials: "include" → envoie cookie sessionid Django
+ *  - withAuth: false → N'AJOUTE PAS d'header "Authorization: Token ..." (évite
+ *    de masquer un manque de session staff par un token SaaS DRF valide)
+ *  - logoutOn401: false → ne déconnecte PAS l'utilisateur SaaS si la session
+ *    Django n'existe pas.
+ *
+ * Utilisé par :
+ *  - Bouton UI "Check Backend Session" dans Settings > WhatsApp Business
+ *  - Post-login check (exigence #7)
+ *  - Warning diagnostics si test-connection retourne 401 mais SaaS frontend OK
+ */
+export async function fetchMeWithSession(
+  opts?: ApiRequestOptions
+): Promise<BackendSessionCheckResult> {
+  const safeOpts: ApiRequestOptions = opts ?? {}
+  if (!USE_BACKEND_API) {
+    return {
+      ok: false,
+      staff: false,
+      superuser: false,
+      message: "Backend API disabled (VITE_USE_BACKEND_API=false).",
+      status: null,
+      raw: null,
+    }
+  }
+  try {
+    const raw = await apiFetch<ApiCurrentUserRaw | ApiCurrentUserRaw[]>(
+      "/auth/me/",
+      {
+        method: "GET",
+        query: { page: 1, session_check: 1 },
+        // PAS d'Authorization SaaS Token → test purement session cookie Django
+        withAuth: false,
+        credentials: "include",
+        // En cas de 401 : ne PAS déconnecter l'utilisateur SaaS frontend.
+        // C'est normal si la session Django staff n'existe pas mais que le SaaS
+        // Token DRF, lui, est valide.
+        logoutOn401: false,
+        ...safeOpts,
+      }
+    )
+    const normalized = normalizeUser(raw)
+    const staff = Boolean(normalized?.isStaff)
+    const superuser = Boolean(normalized?.isSuperuser)
+    const ok = !!normalized && !!normalized.username && (staff || superuser)
+    if (ok) {
+      return {
+        ok: true,
+        staff,
+        superuser,
+        message: superuser
+          ? "Backend Superuser Session: Connected"
+          : "Backend Staff Session: Connected",
+        status: 200,
+        raw: normalized,
+      }
+    }
+    return {
+      ok: false,
+      staff,
+      superuser,
+      message: normalized
+        ? "Backend session exists but user is not staff/superuser."
+        : "Backend session missing. Please login with Django staff session.",
+      status: 200,
+      raw: normalized,
+    }
+  } catch (err) {
+    const anyErr = err as any
+    const status = err instanceof ApiError ? err.status : (anyErr as any)?.status ?? null
+    if (status === 401) {
+      return {
+        ok: false,
+        staff: false,
+        superuser: false,
+        message: "Backend Staff Session: Missing (no Django session cookie).",
+        status: 401,
+        raw: null,
+      }
+    }
+    if (status === 403) {
+      return {
+        ok: false,
+        staff: false,
+        superuser: false,
+        message: "Backend Staff Session: forbidden (not staff/superuser).",
+        status: 403,
+        raw: null,
+      }
+    }
+    const msg = String(
+      err instanceof ApiError ? err.message : anyErr?.message ?? "Unknown error"
+    )
+    return {
+      ok: false,
+      staff: false,
+      superuser: false,
+      message: `Backend Staff Session check failed (${status ?? "network"}). ${msg}`,
+      status,
+      raw: null,
+    }
+  }
 }
 
 export async function fetchMe(
