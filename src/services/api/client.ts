@@ -70,7 +70,7 @@ export function clearStoredAuth(): void {
   }
 }
 
-function buildUrl(path: string, query?: ApiRequestOptions["query"]): string {
+export function buildUrl(path: string, query?: ApiRequestOptions["query"]): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`
   const base = `${API_BASE_URL}/api${cleanPath}`
   if (!query) return base
