@@ -16,6 +16,7 @@ export interface DemoOrder {
   itemsCount: number
   status: OrderStatus
   createdAt: Date
+  updatedAt?: Date
 }
 
 export const ORDER_STATUSES: OrderStatus[] = [

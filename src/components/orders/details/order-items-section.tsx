@@ -1,31 +1,34 @@
-import { Package, Minus, Plus, Trash2, X, ImageOff } from "lucide-react"
+import { Package, Minus, Plus, Trash2, X, Sprout } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn, formatQarNumber } from "@/lib/utils"
 import type { DemoOrderLineItem } from "@/data/demo-order-details"
 import * as React from "react"
 
-function resolveThumb(url: unknown, name: string): string | null {
-  if (typeof url === "string") {
-    const s = url.trim()
-    if (s) return s
-  }
+type HasImageUrl = { imageUrl?: string | null; image?: string | null }
+
+function effectiveImageUrl(x: HasImageUrl | null | undefined): string | null {
+  if (!x) return null
+  if (typeof x.imageUrl === "string" && x.imageUrl.trim()) return x.imageUrl.trim()
+  if (typeof x.image === "string" && x.image.trim()) return x.image.trim()
   return null
 }
 
 function PlaceholderTile({ alt, size = "md" }: { alt: string; size?: "sm" | "md" }) {
-  const dims = size === "sm" ? "h-5 w-5" : "h-10 w-10"
+  const dims = size === "sm" ? "h-4 w-4" : "h-8 w-8"
   const wrap = size === "sm" ? "h-6 w-6" : "h-16 w-16 sm:h-14 sm:w-14"
   return (
     <div
       role="img"
       aria-label={alt ? `${alt} — no image` : "No image"}
+      title={alt || "No image"}
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-sidebar-accent/70 text-muted-foreground",
-        wrap
+        "flex shrink-0 items-center justify-center rounded-md border border-sidebar-border text-muted-foreground",
+        wrap,
+        "bg-gradient-to-br from-emerald-50 via-emerald-100/60 to-emerald-200/40 dark:from-emerald-950/50 dark:via-emerald-900/40 dark:to-emerald-800/30"
       )}
     >
-      <ImageOff className={cn(dims)} />
+      <Sprout aria-hidden className={cn(dims, "text-emerald-700/70 dark:text-emerald-400/70")} />
     </div>
   )
 }
@@ -40,10 +43,10 @@ function OrderItemImage({
   size?: "sm" | "md"
 }) {
   const [errored, setErrored] = React.useState(false)
-  const effective = errored ? null : resolveThumb(src, alt)
   React.useEffect(() => {
     setErrored(false)
   }, [src])
+  const effective = errored ? null : (typeof src === "string" && src.trim() ? src.trim() : null)
   if (!effective) return <PlaceholderTile alt={alt} size={size} />
   return (
     <img
@@ -102,7 +105,7 @@ export function OrderItemsSection({
               className="flex flex-col gap-3 rounded-lg border border-sidebar-border bg-background p-3 text-foreground shadow-sm sm:flex-row sm:items-start"
             >
               <OrderItemImage
-                src={(line as unknown as { image?: string | null }).image}
+                src={effectiveImageUrl(line as unknown as HasImageUrl)}
                 alt={line.productName}
               />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -117,7 +120,7 @@ export function OrderItemsSection({
                             className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
                           >
                             <OrderItemImage
-                              src={(a as unknown as { image?: string | null }).image}
+                              src={effectiveImageUrl(a as unknown as HasImageUrl)}
                               alt={a.productName}
                               size="sm"
                             />

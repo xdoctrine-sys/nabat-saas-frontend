@@ -16,7 +16,6 @@ import {
   API_BASE_URL,
 } from "./client"
 import type {
-  ApiCreateOrderAddress,
   ApiCreateOrderItem,
   ApiCreateOrderRequest,
   ApiOrderAddonRaw,
@@ -32,42 +31,42 @@ function resolveMediaUrl(url: unknown): string | null {
   if (url == null) return null
   const s = typeof url === "string" ? url.trim() : String(url).trim()
   if (!s) return null
-  if (/^https?:\/\//i.test(s)) return s
-  const base = (API_BASE_URL ?? "").replace(/\/+$/, "")
+  if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:") || s.startsWith("blob:")) {
+    return s
+  }
+  const VITE_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "https://nabat.online"
+  const base = String(VITE_API_BASE_URL ?? "").replace(/\/+$/, "")
   if (!base) return s.startsWith("/") ? s : `/${s}`
   return s.startsWith("/") ? `${base}${s}` : `${base}/${s}`
 }
 
-function pickImageFromObject(obj: unknown): string | null {
-  if (!obj || typeof obj !== "object") return null
-  const o = obj as Record<string, unknown>
-  const candidates: unknown[] = [
-    o.imageWebp,
-    o.image_webp,
-    o.image,
-    o.thumbnail,
-    o.cover_image,
-    o.coverImage,
-    o.productImage,
-    o.product_image,
+export function resolveOrderItemImage(item: unknown): string | null {
+  if (!item || typeof item !== "object") return null
+  const it = item as Record<string, unknown>
+  const product = it.product && typeof it.product === "object" ? (it.product as Record<string, unknown>) : null
+  const candidates = [
+    it.imageWebp,
+    it.image_webp,
+    it.image,
+    it.thumbnail,
+    it.cover_image,
+    product?.image_webp,
+    product?.imageWebp,
+    product?.image,
+    product?.thumbnail,
+    product?.cover_image,
   ]
-  const nestedProduct = o.product
-  if (nestedProduct && typeof nestedProduct === "object") {
-    const p = nestedProduct as Record<string, unknown>
-    candidates.push(
-      p.image_webp,
-      p.imageWebp,
-      p.image,
-      p.thumbnail,
-      p.cover_image,
-      p.coverImage
-    )
-  }
-  for (const c of candidates) {
-    const r = resolveMediaUrl(c)
-    if (r) return r
+  for (const raw of candidates) {
+    const resolved = resolveMediaUrl(raw)
+    if (resolved) return resolved
   }
   return null
+}
+
+export const resolveAddonImage = resolveOrderItemImage
+
+function pickImageFromObject(obj: unknown): string | null {
+  return resolveOrderItemImage(obj)
 }
 
 const BACKEND_TO_FRONTEND_STATUS: Record<ApiOrderStatus | string, OrderStatus> = {
@@ -91,11 +90,11 @@ function statusFromBackend(status: string | null | undefined): OrderStatus {
   return match ?? "New"
 }
 
-function toDate(v: string | number | Date | null | undefined): Date {
-  if (v == null) return new Date()
+function toDate(v: string | number | Date | null | undefined, fallback?: Date): Date {
+  if (v == null) return fallback ?? new Date()
   if (v instanceof Date) return v
-  const d = new Date(v)
-  return Number.isNaN(d.getTime()) ? new Date() : d
+  const d = new Date(v as string | number)
+  return Number.isNaN(d.getTime()) ? (fallback ?? new Date()) : d
 }
 
 function toNumber(v: string | number | null | undefined, fallback = 0): number {
@@ -197,10 +196,10 @@ function parseLines(
     productName: string
     price: number
     quantity: number
-    image?: string | null
+    imageUrl: string | null
   }>
   lineTotal: number
-  image?: string | null
+  imageUrl: string | null
 }> {
   const candidates: unknown =
     raw.lines ?? raw.items ?? raw.order_items ?? "[]"
@@ -238,7 +237,7 @@ function parseLines(
               productName: aName,
               price: toNumber(a.price ?? a.unit_price, 0),
               quantity: toNumber(a.quantity ?? 1, 1),
-              image: pickImageFromObject(a),
+              imageUrl: resolveAddonImage(a),
             }
           })
         : []
@@ -254,7 +253,7 @@ function parseLines(
         quantity,
         addons,
         lineTotal,
-        image: pickImageFromObject(it),
+        imageUrl: resolveOrderItemImage(it),
       }
     })
     .filter((x): x is NonNullable<typeof x> => x !== null)
@@ -351,11 +350,11 @@ function parseDelivery(raw: ApiOrderDetailRaw, orderId: string): Delivery {
     orderId,
     status,
     driverId: ((parsed?.driverId ?? parsed?.driver_id) as string | null | undefined) ?? null,
-    assignedAt: toDate((parsed?.assignedAt ?? parsed?.assigned_at) as Date | string | null | undefined, null as unknown as Date) || null,
-    pickedUpAt: toDate((parsed?.pickedUpAt ?? parsed?.picked_up_at) as Date | string | null | undefined, null as unknown as Date) || null,
-    startedAt: toDate((parsed?.startedAt ?? parsed?.started_at) as Date | string | null | undefined, null as unknown as Date) || null,
-    arrivedAt: toDate((parsed?.arrivedAt ?? parsed?.arrived_at) as Date | string | null | undefined, null as unknown as Date) || null,
-    deliveredAt: toDate((parsed?.deliveredAt ?? parsed?.delivered_at) as Date | string | null | undefined, null as unknown as Date) || null,
+    assignedAt: toDate((parsed?.assignedAt ?? parsed?.assigned_at) as Date | string | number | null | undefined, null as unknown as Date) || null,
+    pickedUpAt: toDate((parsed?.pickedUpAt ?? parsed?.picked_up_at) as Date | string | number | null | undefined, null as unknown as Date) || null,
+    startedAt: toDate((parsed?.startedAt ?? parsed?.started_at) as Date | string | number | null | undefined, null as unknown as Date) || null,
+    arrivedAt: toDate((parsed?.arrivedAt ?? parsed?.arrived_at) as Date | string | number | null | undefined, null as unknown as Date) || null,
+    deliveredAt: toDate((parsed?.deliveredAt ?? parsed?.delivered_at) as Date | string | number | null | undefined, null as unknown as Date) || null,
     zone: addr.zone ?? "Zone",
     street: addr.street ?? "",
     buildingNumber: addr.building ?? "",
@@ -368,14 +367,14 @@ function parseDelivery(raw: ApiOrderDetailRaw, orderId: string): Delivery {
           type: (p.type as "image" | "document") ?? "image",
           url: String(p.url ?? ""),
           name: String(p.name ?? `proof-${i}.jpg`),
-          createdAt: toDate(p.createdAt ?? p.created_at),
+          createdAt: toDate((p.createdAt ?? p.created_at) as string | number | Date | null | undefined),
           actorId: String(p.actorId ?? p.actor_id ?? ""),
           actorName: String(p.actorName ?? p.actor_name ?? "Staff"),
         }))
       : [],
     failedReason: ((parsed as any)?.failedReason ?? (parsed as any)?.failed_reason ?? null) as Delivery["failedReason"],
     failedNote: ((parsed as any)?.failedNote ?? (parsed as any)?.failed_note ?? null) as string | null,
-    failedAt: toDate((parsed as any)?.failedAt ?? (parsed as any)?.failed_at ?? null as unknown as Date) || null,
+    failedAt: toDate((parsed as any)?.failedAt ?? (parsed as any)?.failed_at, null as unknown as Date) || null,
     failedBy: ((parsed as any)?.failedBy ?? (parsed as any)?.failed_by ?? null) as string | null,
     reschedule: (parsed as any)?.reschedule
       ? {
@@ -386,9 +385,9 @@ function parseDelivery(raw: ApiOrderDetailRaw, orderId: string): Delivery {
           by: String((parsed as any).reschedule.by ?? "system"),
         }
       : null,
-    readyAt: toDate((parsed as any)?.readyAt ?? (parsed as any)?.ready_at ?? raw.created_at ?? null as unknown as Date) || null,
-    createdAt: toDate((parsed as any)?.createdAt ?? (parsed as any)?.created_at ?? raw.created_at ?? new Date()),
-    updatedAt: toDate((parsed as any)?.updatedAt ?? (parsed as any)?.updated_at ?? raw.updated_at ?? new Date()),
+    readyAt: toDate((parsed as any)?.readyAt ?? (parsed as any)?.ready_at ?? raw.created_at, null as unknown as Date) || null,
+    createdAt: toDate((parsed as any)?.createdAt ?? (parsed as any)?.created_at ?? raw.created_at),
+    updatedAt: toDate((parsed as any)?.updatedAt ?? (parsed as any)?.updated_at ?? raw.updated_at),
   }
 }
 
@@ -428,8 +427,10 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
       price: a.price,
       imagePrompt: "",
       quantity: Math.max(1, a.quantity || 1),
+      imageUrl: a.imageUrl,
     })),
     lineTotal: l.lineTotal,
+    imageUrl: l.imageUrl,
   }))
   const createdAt = toDate(api.createdAt ?? api.created_at ?? summaryBase?.createdAt ?? new Date())
   const updatedAt = toDate(api.updatedAt ?? api.updated_at ?? createdAt)

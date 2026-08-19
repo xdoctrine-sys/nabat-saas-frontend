@@ -170,6 +170,7 @@ export interface DemoOrderDetail extends DemoOrder {
   discountAmount: number
   orderNotes: OrderNote[]
   delivery: Delivery
+  updatedAt: Date
 }
 
 export const detailFromCreated = (
