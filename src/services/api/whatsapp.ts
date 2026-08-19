@@ -421,13 +421,13 @@ export async function postTestConnection(
             void 0
           }
         }
-        // EXIGENCE #9 — toast message EXACT demandé par spec
+        // EXIGENCE #5 — toast message EXACT demandé par spec (plus /admin/ — seulement SaaS login)
         const msg =
           preRes.status === 401
-            ? "Backend Staff Session Missing — please login again."
+            ? "Backend staff session missing. Please login again from SaaS."
             : preRes.status !== 200
-              ? "Backend Staff Session Missing — please login again. (non-200 /api/auth/me/)"
-              : preRes.message ?? "Backend Staff Session Missing — please login again."
+              ? "Backend staff session missing. Please login again from SaaS. (non-200 /api/auth/me/)"
+              : preRes.message ?? "Backend staff session missing. Please login again from SaaS."
         if (typeof notify === "function") {
           try {
             notify("WhatsApp Backend Session Missing", msg, "destructive")
@@ -476,11 +476,11 @@ export async function postTestConnection(
           void 0
         }
       }
-      // EXIGENCE #9 — toast EXACT demandé en cas d'erreur inattendue sur le check
+      // EXIGENCE #5 — toast EXACT demandé en cas d'erreur inattendue sur le check
       const msg =
         preErr instanceof Error && (preErr as any).status === 401
-          ? "Backend Staff Session Missing — please login again."
-          : "Backend Staff Session Missing — please login again."
+          ? "Backend staff session missing. Please login again from SaaS."
+          : "Backend staff session missing. Please login again from SaaS."
       if (typeof notify === "function") {
         try {
           notify("WhatsApp Backend Session Missing", msg, "destructive")
@@ -613,10 +613,8 @@ export async function postTestConnection(
 
       let baseMsg: string
       if (is401) {
-        // EXIGENCE #4 : Afficher un toast CLAIR spécifique.
-        // Ne PAS vider localStorage auth, ne PAS redirect /login (garanti par logoutOn401=false).
-        baseMsg =
-          "Backend session missing. Please login with Django staff session (https://nabat.online/admin ou Django Admin staff login)."
+        // EXIGENCE #5 : plus de référence à /admin/ — seulement SaaS login.
+        baseMsg = "Backend staff session missing. Please login again from SaaS."
       } else if (typeof errStatus === "number" && errStatus >= 500) {
         const detail =
           rawErr instanceof ApiError &&
@@ -750,8 +748,7 @@ export async function postTestConnection(
       const realMsg = String(anyErr?.message ?? String(err))
       baseMsg = `Frontend API client error: missing safe options handling — ${realMsg}`
     } else if (is401) {
-      baseMsg =
-        "Backend session missing. Please login with Django staff session (https://nabat.online/admin ou Django Admin staff login)."
+      baseMsg = "Backend staff session missing. Please login again from SaaS."
     } else if (isAbort) {
       baseMsg = "Délai d'attente dépassé. Vérifiez CORS ou le backend Django."
     } else if (typeof errStatus === "number" && errStatus >= 500) {

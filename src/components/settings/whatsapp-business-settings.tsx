@@ -733,9 +733,9 @@ function ConnectionSection({
                   Frontend is loaded, but backend Django session is missing.
                 </div>
                 <div className="opacity-90">
-                  WhatsApp test-connection demande un cookie session STAFF Django. Connectez-vous à
-                  https://nabat.online/admin (Django Admin) avec un compte staff/superuser, puis
-                  réessayez. Votre token SaaS frontend est valide (aucun logout automatique).
+                  WhatsApp test-connection requires a backend Django staff session cookie. Please
+                  login again from SaaS login page. Your SaaS frontend token is still valid (no
+                  automatic logout).
                 </div>
               </div>
             </div>
@@ -1990,18 +1990,11 @@ export function WhatsAppBusinessSettings() {
                     Frontend is loaded, but backend Django session is missing.
                   </div>
                   <div className="opacity-95">
-                    WhatsApp /api/saas/whatsapp/test-connection/ est un endpoint STAFF qui nécessite
-                    un cookie de session Django Admin. Votre token SaaS frontend est VALIDE (aucun
-                    logout automatique), mais vous devez également ouvrir{" "}
-                    <a
-                      href="https://nabat.online/admin"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-2 font-medium"
-                    >
-                      https://nabat.online/admin
-                    </a>{" "}
-                    et vous connecter avec un compte <em>staff</em> ou <em>superuser</em> Django.
+                    WhatsApp /api/saas/whatsapp/test-connection/ is a staff-only endpoint that
+                    requires a backend Django session cookie. Your SaaS frontend token is VALID (no
+                    automatic logout), but you need to re-verify the backend Django staff session:
+                    <br />
+                    <strong>Please login again from SaaS login page.</strong>
                   </div>
                 </div>
               </div>

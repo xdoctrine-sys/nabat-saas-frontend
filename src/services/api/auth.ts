@@ -512,7 +512,7 @@ export async function fetchMeWithSession(
       superuser,
       message: normalized
         ? "Backend session exists but user is not staff/superuser."
-        : "Backend session missing. Please login with Django staff session.",
+        : "Backend staff session missing. Please login again from SaaS login.",
       status: 200,
       raw: normalized,
     }
@@ -524,7 +524,7 @@ export async function fetchMeWithSession(
         ok: false,
         staff: false,
         superuser: false,
-        message: "Backend Staff Session: Missing (no Django session cookie).",
+        message: "Backend staff session missing. Please login again from SaaS login.",
         status: 401,
         raw: null,
       }
@@ -534,7 +534,7 @@ export async function fetchMeWithSession(
         ok: false,
         staff: false,
         superuser: false,
-        message: "Backend Staff Session: forbidden (not staff/superuser).",
+        message: "Backend staff session missing (forbidden — not staff/superuser). Please login again from SaaS login.",
         status: 403,
         raw: null,
       }
