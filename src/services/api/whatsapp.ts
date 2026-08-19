@@ -1,9 +1,11 @@
 import {
   apiFetch,
-  apiFetchNoBody,
   USE_BACKEND_API,
+  USE_DEMO_AUTH as _USE_DEMO_AUTH,
+  WA_TEST_USE_SIMPLE_POST,
   fallbackWarn,
   buildUrl,
+  ApiError,
   type ApiRequestOptions,
 } from "./client"
 import { fetchMeWithSession } from "./auth"
@@ -13,6 +15,7 @@ import type {
   WhatsAppWebhookStatus,
   WhatsAppWebhookEventType,
 } from "@/settings/whatsapp-settings"
+void _USE_DEMO_AUTH
 
 /* =========================================================================
    RUNTIME SECURITY GUARD — WhatsApp secrets must NEVER reach the frontend.
@@ -194,7 +197,7 @@ function deriveConnectionStatus(
     return "NOT_CONFIGURED"
   }
   // Fallback: derive from boolean fields.
-  if (Boolean(raw.connected)) {
+  if (Boolean(raw.connected) === true) {
     const fullyConfigured = secrets.every((s) => s.configured)
     if (fullyConfigured && Boolean(raw.webhook_configured)) return "CONNECTED"
     return "CONNECTED_PARTIAL"
@@ -497,39 +500,88 @@ export async function postTestConnection(
     }
     void sessionPreCheckMissing
 
-    // -------- EXIGENCE #10 : POST /saas/whatsapp/test-connection/ --------
-    // Spécifications exactes :
-    //   POST URL absolue (API_BASE_URL) → https://nabat.online/api/saas/whatsapp/test-connection/
+    // -------- EXIGENCE #7 + #10 : Mode A/B WhatsApp Test Connection --------
+    //
+    // Variable globale VITE_WA_TEST_SIMPLE_POST contrôle le mode :
+    //
+    // MODE A — true (défaut true, évite CORS preflight OPTIONS) :
+    //   POST /saas/whatsapp/test-connection/
     //   credentials: "include"
-    //   headers :
-    //     Accept: "application/json" (défaut DEFAULT_HEADERS)
-    //     Content-Type: "application/json" (ci-dessous, on ne skip pas json content type)
-    //     X-CSRFToken: <csrftoken> — AUTO-INJECTÉ par client si readCsrfTokenCookieOrNull() ok
+    //   headers: Accept: application/json seulement
+    //   PAS de body
+    //   PAS de Content-Type
+    //
+    // MODE B — false (JSON POST + CSRF) :
+    //   POST /saas/whatsapp/test-connection/
+    //   credentials: "include"
+    //   headers:
+    //     Accept: application/json
+    //     Content-Type: application/json
+    //     X-CSRFToken: <csrftoken> — auto-injecté par client
     //   body: "{}"
     //
-    // Pas de fallbackWarn mock, erreur réelle seulement.
+    // → EXIGENCE #10 désactive les fallback mock — erreur backend réelle seulement.
+    const isModeA = Boolean(WA_TEST_USE_SIMPLE_POST)
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:test-connection] mode", {
+          mode: isModeA ? "A (simple POST — no JSON body / no Content-Type / no preflight)" : "B (JSON POST body {} + Content-Type + X-CSRFToken)",
+          waTestUseSimplePost: WA_TEST_USE_SIMPLE_POST,
+        })
+      } catch {
+        void 0
+      }
+    }
+
     let raw: ApiWhatsAppTestConnectionRaw
     try {
-      raw = await apiFetch<ApiWhatsAppTestConnectionRaw>(path, {
-        method: "POST",
-        // Honor caller overrides signal/timeoutMs/query...
-        ...safeOpts,
-        credentials: "include",
-        // EXIGENCE #10 — body JSON vide {}
-        body: {},
-        // EXIGENCE #10 — Content-Type application/json (normal behavior — on ne skip pas)
-        skipJsonContentType: false,
-        // Endpoint STAFF session uniquement, PAS de SaaS Authorization Token
-        // (ça masquerait un manque de session Django, on veut l'erreur vraie)
-        withAuth: false,
-        // Jamais global logout sur un 401 de cet endpoint (seul cookie Django manquant)
-        logoutOn401: false,
-        // X-CSRFToken injecté AUTOMATIQUEMENT par client si readCsrfTokenCookieOrNull() trouve
-        // le cookie csrftoken (HttpOnly=false côté Django).
-        skipCsrfHeader: false,
-      })
+      if (isModeA) {
+        // ---- Mode A : simple request WHATWG (pas de Content-Type, pas body) ----
+        // On utilise pas apiFetchNoBody helper (pas importé, on écrit explicitement).
+        // Ce mode est PLUS SAFE car il N'ENGENDRE PAS de preflight CORS OPTIONS.
+        // Permet de confirmer rapidement si la session Django STAFF cookie est OK
+        // avant d'activer le mode B JSON+CSRF qui requiert preflight CORS valide (back).
+        raw = await apiFetch<ApiWhatsAppTestConnectionRaw>(path, {
+          method: "POST",
+          // Honor any caller overrides signal/timeoutMs/query...
+          ...safeOpts,
+          // credentials include garanti par client default si USE_BACKEND_API=true,
+          // on explicitise quand même ici pour être 100% sûr.
+          credentials: "include",
+          // MODE A : PAS de body
+          body: undefined,
+          // MODE A : PAS de Content-Type (Accept set par DEFAULT_HEADERS seulement)
+          skipJsonContentType: true,
+          // STAFF session cookie seulement — PAS SaaS Authorization Token
+          withAuth: false,
+          // Jamais global logout sur un 401 staff-session-only
+          logoutOn401: false,
+          // MODE A : on saute SKIP CSRF (pas de body/POST non safe = Django n'exige pas
+          // obligatoirement CSRF si pas de form body, mais on explicite skipCsrfHeader
+          // pour être certain que le client n'ajoute pas X-CSRFToken inutilement).
+          skipCsrfHeader: true,
+        })
+      } else {
+        // ---- Mode B : JSON POST body {} + X-CSRFToken (EXIGENCE #10) ----
+        // Mode standard REST. Exige que backend Django valide le preflight CORS
+        // OPTIONS (Access-Control-Allow-Origin, Access-Control-Allow-Methods,
+        // Access-Control-Allow-Headers: Content-Type, X-CSRFToken...).
+        raw = await apiFetch<ApiWhatsAppTestConnectionRaw>(path, {
+          method: "POST",
+          ...safeOpts,
+          credentials: "include",
+          // EXIGENCE #10 — body JSON vide {}
+          body: {},
+          // EXIGENCE #10 — Content-Type application/json
+          skipJsonContentType: false,
+          withAuth: false,
+          logoutOn401: false,
+          // X-CSRFToken injecté AUTOMATIQUEMENT par client si cookie csrftoken exists.
+          skipCsrfHeader: false,
+        })
+      }
     } catch (rawErr) {
-      const anyErr = rawErr as any
+      const anyErr = rawErr as unknown as any
       const errStatus = rawErr instanceof ApiError ? rawErr.status : (anyErr as any)?.status ?? null
       const errMessage =
         rawErr instanceof ApiError
@@ -537,11 +589,13 @@ export async function postTestConnection(
           : String(anyErr?.message ?? String(rawErr ?? "Unknown error"))
       const is401 = errStatus === 401
 
-      // EXIGENCE #6 : Safe diagnostic log — JAMAIS afficher cookie.
+      // EXIGENCE #6 + #8 — Safe diagnostic log pour Network report.
+      // JAMAIS afficher cookie. Uniquement status + raison + mode A/B.
       if (typeof console !== "undefined") {
         try {
           console.info("[wa:test-auth]", {
             hasCookieHeaderKnown: false,
+            mode: isModeA ? "A" : "B",
             status: errStatus,
             reason: is401
               ? "backend_session_missing"
@@ -658,8 +712,7 @@ export async function postTestConnection(
       (typeof anyErr?.message === "string" &&
         /cannot read properties|is not a function|undefined/i.test(String(anyErr.message)))
 
-    const isAbort =
-      anyErr?.name === "AbortError" || (anyErr as DOMException)?.name === "AbortError"
+    const isAbort = anyErr?.name === "AbortError"
     const errStatus = err instanceof ApiError ? err.status : (anyErr as any)?.status ?? null
     const is401 = errStatus === 401
 

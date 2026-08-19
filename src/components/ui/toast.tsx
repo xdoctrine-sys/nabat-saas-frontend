@@ -56,16 +56,25 @@ export function ToasterProvider({ children }: { children: React.ReactNode }) {
 
 export function useToast(): Pick<ToastContextValue, "toast" | "dismiss"> {
   const ctx = React.useContext(ToastContext)
+  // EXIGENCE RÈGLES HOOKS REACT — hooks TOUJOURS appelés inconditionnellement.
+  // On définit les versions fallback console en dehors de tout if.
+  const fallbackToast = React.useCallback<ToastContextValue["toast"]>((opts) => {
+    const line = [opts.title, opts.description].filter(Boolean).join(" — ")
+    if (opts.variant === "destructive") console.error("[toast:error]", line)
+    else if (opts.variant === "warning") console.warn("[toast:warn]", line)
+    else if (opts.variant === "info") console.info("[toast:info]", line)
+    else console.info("[toast]", line)
+  }, [])
+  const fallbackDismiss = React.useCallback((_id: string) => {
+    // no-op : pas de toast provider, donc rien à dismiss
+    void _id
+  }, [])
+  const fallbackMemo = React.useMemo(
+    () => ({ toast: fallbackToast, dismiss: fallbackDismiss }),
+    [fallbackToast, fallbackDismiss]
+  )
   if (!ctx) {
-    const toast = React.useCallback<ToastContextValue["toast"]>((opts) => {
-      const line = [opts.title, opts.description].filter(Boolean).join(" — ")
-      if (opts.variant === "destructive") console.error("[toast:error]", line)
-      else if (opts.variant === "warning") console.warn("[toast:warn]", line)
-      else if (opts.variant === "info") console.info("[toast:info]", line)
-      else console.info("[toast]", line)
-    }, [])
-    const dismiss = React.useCallback(() => {}, [])
-    return React.useMemo(() => ({ toast, dismiss }), [toast, dismiss])
+    return fallbackMemo
   }
   return { toast: ctx.toast, dismiss: ctx.dismiss }
 }

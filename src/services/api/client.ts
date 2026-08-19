@@ -20,6 +20,25 @@ export const USE_BACKEND_API: boolean =
 export const USE_DEMO_AUTH: boolean =
   (import.meta.env.VITE_DEMO_AUTH ?? "true") === "true"
 
+/**
+ * EXIGENCE #7 — Mode temporaire WhatsApp Test Connection :
+ *   - true  → "Mode A" simple POST (pas de body, pas de Content-Type → WHATWG
+ *             simple request, évite CORS preflight OPTIONS)
+ *   - false → "Mode B" standard JSON POST + Content-Type application/json
+ *             + body "{}" + X-CSRFToken
+ *
+ * Défaut true : Mode A (évite les preflight CORS, plus safe pour débugger).
+ */
+export const WA_TEST_USE_SIMPLE_POST: boolean =
+  (import.meta.env.VITE_WA_TEST_SIMPLE_POST ?? "true") === "true"
+
+/**
+ * EXIGENCE #9 — Désactive le Service Worker PWA en staging/debug :
+ * true → au boot, call service worker unregister + warn console.
+ */
+export const DISABLE_SW: boolean =
+  (import.meta.env.VITE_DISABLE_SW ?? "false") === "true"
+
 export const API_BASE_URL: string = (
   import.meta.env.VITE_API_BASE_URL ?? ""
 ).replace(/\/+$/, "")
@@ -27,6 +46,23 @@ export const API_BASE_URL: string = (
 export const API_TIMEOUT_MS: number = Number(
   import.meta.env.VITE_API_TIMEOUT_MS ?? 10000
 )
+
+/**
+ * EXIGENCE #1 — Infos build stables pour diagnostics Railway frontend
+ * (commit hash / timestamp build). Railway / build time à remplacer en vrai par
+ * import.meta.env.COMMIT / BUILD_TIME via Vite define, sinon "dev" / Date().
+ * Ne JAMAIS logger secrets ici, seulement metadata publique.
+ */
+export const BUILD_COMMIT: string =
+  (import.meta as any).env?.VITE_BUILD_COMMIT ??
+  (import.meta as any).env?.COMMIT ??
+  (import.meta as any).env?.VITE_VERCEL_GIT_COMMIT_SHA ??
+  "dev-local"
+
+export const BUILD_TIMESTAMP: string =
+  (import.meta as any).env?.VITE_BUILD_TIMESTAMP ??
+  (import.meta as any).env?.BUILD_TIME ??
+  new Date().toISOString()
 
 const DEFAULT_HEADERS: Record<string, string> = {
   Accept: "application/json",
@@ -307,13 +343,26 @@ export async function apiFetch<T = unknown>(
     }
 
     const credentialsOverride: RequestCredentials | undefined = (initRest as any).credentials
-    // Default credentials behavior:
-    // - If user explicitly set credentials → honor it (allows "include" for session cookie auth)
-    // - Else if Authorization present → omit
-    // - Else → same-origin
-    const credentialsValue: RequestCredentials | undefined =
-      credentialsOverride ??
-      (mergedHeaders.has("Authorization") ? "omit" : "same-origin")
+
+    // -------- EXIGENCE #4 : credentials: "include" PAR DÉFAUT quand USE_BACKEND_API=true --------
+    // Production SaaS auth = session Django cookie. Il faut TOUJOURS envoyer
+    // et recevoir les cookies (sessionid + csrftoken) quand on appelle le
+    // backend nabat.online, sinon :
+    //   • POST /auth/login/ ne peut pas Set-Cookie
+    //   • GET /auth/me/ ne peut pas envoyer sessionid → 401
+    //   • POST /saas/whatsapp/test-connection/ ne peut pas envoyer sessionid → 401
+    //
+    // Hiérarchie :
+    //   1. Si caller a explicitement passé credentials → honorer (permet skipCrendential si nécessaire)
+    //   2. Sinon si USE_BACKEND_API === true → credentials:"include" (TOUJOURS cookies)
+    //   3. Sinon legacy :
+    //        si Authorization present → "omit"
+    //        sinon → "same-origin"
+    const credentialsValue: RequestCredentials | undefined = (() => {
+      if (credentialsOverride) return credentialsOverride
+      if (USE_BACKEND_API) return "include"
+      return mergedHeaders.has("Authorization") ? "omit" : "same-origin"
+    })()
 
     const resp = await fetch(url, {
       ...initRest,
