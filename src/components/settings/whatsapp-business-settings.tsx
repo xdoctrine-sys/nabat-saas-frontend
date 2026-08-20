@@ -63,6 +63,7 @@ import {
   fetchMeWithSession,
   type BackendSessionCheckResult,
 } from "@/services/api/auth"
+import { useAuth } from "@/hooks/AuthContext"
 import {
   getWhatsAppStatus,
   postTestConnection,
@@ -213,6 +214,8 @@ interface ConnectionSectionProps {
   backendSessionLoading: boolean
   /** Handler du bouton "Check Backend Session". */
   onCheckBackendSession: () => void
+  /** EXIGENCE #6 : vrai SEULEMENT si /auth/me credentials:include === 200 (AuthContext). */
+  hasBackendSessionForApis: boolean
 }
 
 function ConnectionSection({
@@ -227,6 +230,7 @@ function ConnectionSection({
   backendSessionCheck,
   backendSessionLoading,
   onCheckBackendSession,
+  hasBackendSessionForApis,
 }: ConnectionSectionProps) {
   const { toast } = useToast()
   const [testRunning, setTestRunning] = React.useState(false)
@@ -245,6 +249,17 @@ function ConnectionSection({
       setTestResult({
         kind: "error",
         text: "VITE_USE_BACKEND_API=false — impossible de tester la connexion sans backend Django.",
+      })
+      setTimeout(() => setTestResult(null), 6000)
+      return
+    }
+    // -------- EXIGENCE #6 : Désactiver Test Connection si session backend invalide --------
+    // Si hasBackendSessionForApis=false, on ne va pas plus loin. Évite d'appeler
+    // /test-connection/ avec un cookie sessionid/staff invalide (401).
+    if (!hasBackendSessionForApis) {
+      setTestResult({
+        kind: "error",
+        text: "Backend staff session missing. Please login again from SaaS.",
       })
       setTimeout(() => setTestResult(null), 6000)
       return
@@ -334,7 +349,7 @@ function ConnectionSection({
       setTestRunning(false)
       setTimeout(() => setTestResult(null), 6500)
     }
-  }, [apiEnabled, onRefreshStatus, testRunning, toast])
+  }, [apiEnabled, hasBackendSessionForApis, onRefreshStatus, onSetTestConnection401, testRunning, toast])
 
   // Merge props (root state) + optimistic bundle (test-connection response)
   const merged = optimisticBundle
@@ -620,7 +635,7 @@ function ConnectionSection({
             variant="outline"
             size="sm"
             onClick={handleTest}
-            disabled={testRunning || statusLoading}
+            disabled={testRunning || statusLoading || !hasBackendSessionForApis}
             className="h-8 px-2.5 text-[11px]"
             data-wa-action="test-connection"
           >
@@ -1710,6 +1725,16 @@ function MessageLogsSection() {
    ========================================================= */
 export function WhatsAppBusinessSettings() {
   const { toast } = useToast()
+  // -------- EXIGENCE #5 : gardes d'accès par composant --------
+  // Même si ProtectedRoute gère déjà les routes, on ajoute une double garde
+  // au niveau composant : si pas user OU pas backendSessionConnected
+  // (USE_BACKEND_API mode), on saute TOUS les useEffect qui appellent
+  // /saas/whatsapp/* et on affiche un message safe.
+  const { user, backendSessionConnected, authLoading } = useAuth()
+  const hasSessionForApis = USE_BACKEND_API
+    ? !authLoading && backendSessionConnected && !!user
+    : !authLoading && !!user
+
   const [section, setSection] = React.useState<WaSectionId>("connection")
 
   const [connection, setConnection] = React.useState<WhatsAppConnectionStatus | null>(null)
@@ -1867,12 +1892,18 @@ export function WhatsAppBusinessSettings() {
   }, [notifyFallback, toast])
 
   React.useEffect(() => {
+    // -------- EXIGENCE #5 : Garde double protection --------
+    // Si pas de backend session connectée, ne JAMAIS lancer d'appel WhatsApp status API.
+    // Évite les 401 backend_session_missing sur /login, les erreurs d'API sur
+    // ProtectedRoute et les caches stale de service worker.
+    if (!hasSessionForApis) return
     void loadStatusBundle()
-  }, [loadStatusBundle])
+  }, [loadStatusBundle, hasSessionForApis])
 
   React.useEffect(() => {
+    if (!hasSessionForApis) return
     void loadWebhookBundle()
-  }, [loadWebhookBundle])
+  }, [loadWebhookBundle, hasSessionForApis])
 
   const sectionItems: Array<{
     id: WaSectionId
@@ -2037,6 +2068,7 @@ export function WhatsAppBusinessSettings() {
               backendSessionCheck={backendSessionCheck}
               backendSessionLoading={backendSessionLoading}
               onCheckBackendSession={handleCheckBackendSession}
+              hasBackendSessionForApis={hasSessionForApis}
             />
           </TabsContent>
           <TabsContent value="templates" className="mt-0 h-full overflow-y-auto">

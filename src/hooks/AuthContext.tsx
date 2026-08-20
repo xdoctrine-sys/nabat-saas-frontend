@@ -26,6 +26,7 @@ interface AuthContextType {
   user: DemoUser | null
   isAuthenticated: boolean
   authLoading: boolean
+  backendSessionConnected: boolean
   login: (emailOrUsername: string, password: string) => Promise<{
     success: boolean
     error?: string
@@ -43,13 +44,30 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<DemoUser | null>(null)
   const [authLoading, setAuthLoading] = useState<boolean>(true)
   const [backendUserKind, setBackendUserKind] = useState<"none" | "backend" | "demo">("demo")
+  const [backendSessionConnected, setBackendSessionConnected] = useState<boolean>(false)
   const navigate = useNavigate()
   const location = useLocation()
 
   useEffect(() => {
     let cancelled = false
-    let initialUser: DemoUser | null = getStoredDemoUser()
-    if (initialUser) setUser(initialUser)
+    // -------- BUG FIX exigence #1 + #3 : JAMAIS setUser() AVANT /auth/me 200 --------
+    // Anciennement : setUser(getStoredDemoUser()) immédiat → ProtectedRoute.isAuthenticated=true
+    // → Settings / WhatsApp mount → useEffect → /saas/whatsapp/* 401 avant même login.
+    //
+    // Nouveau : on ne set PAS user depuis localStorage en mode backend avant vérification
+    // /auth/me 200. backendSessionConnected est la SEULE source de vérité (avec user).
+    //
+    // En legacy/demo mode USE_DEMO_AUTH=true → on garde l'ancien comportement friendly.
+    let initialUser: DemoUser | null = USE_DEMO_AUTH ? getStoredDemoUser() : null
+    if (initialUser) {
+      setUser(initialUser)
+      if (!USE_BACKEND_API) setBackendSessionConnected(true)
+    } else if (!USE_DEMO_AUTH) {
+      // IMPORTANT : clear toute trace d'un ancien login DRF token stale en prod mode,
+      // car sinon on a l'état "user non nul mais session cookie expirée" → ambigu.
+      clearStoredAuth()
+      clearDemoUserStorage()
+    }
 
     setOnUnauthorized(() => {
       if (cancelled) return
@@ -57,6 +75,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       clearDemoUserStorage()
       clearStoredAuth()
       setUser(null)
+      setBackendSessionConnected(false)
       setBackendUserKind("none")
       try {
         navigate("/login", { replace: true, state: { from: location } })
@@ -79,7 +98,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       //
       // On appelle fetchMeWithSession() → GET /auth/me/ credentials:include,
       // withAuth=false (pas de SaaS Token DRF fallback, on teste EXACTEMENT la
-      // session cookie Django Admin). Si OK → user connecté dashboard ; si
+      // session cookie). Si OK → user authentifié dashboard ; si
       // 401 → redirect /login immédiatement.
       if (!USE_DEMO_AUTH) {
         try {
@@ -88,6 +107,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
           if (sessionRes.ok) {
             // ---- Cookie session Django STAFF connectée → user authentifié ----
             setBackendUserKind("backend")
+            setBackendSessionConnected(true)
             const demoLikeUser: DemoUser = sessionRes.raw
               ? {
                   name: sessionRes.raw.fullName || sessionRes.raw.username || "Staff User",
@@ -101,6 +121,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
             clearDemoUserStorage()
             clearStoredAuth()
             setUser(null)
+            setBackendSessionConnected(false)
             setBackendUserKind("none")
             const curPath = location.pathname + location.search
             const isOnLogin =
@@ -125,6 +146,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
           clearDemoUserStorage()
           clearStoredAuth()
           setUser(null)
+          setBackendSessionConnected(false)
           setBackendUserKind("none")
           const isOnLogin =
             location.pathname === "/login" || location.pathname.startsWith("/login")
@@ -167,9 +189,11 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
             }
             return prev ?? res.user
           })
+          setBackendSessionConnected(true)
         } else if (res.kind === "none") {
           setUser(null)
           clearDemoUserStorage()
+          setBackendSessionConnected(false)
         }
       } catch (err) {
         if (cancelled) return
@@ -195,6 +219,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       const res: BackendLoginResult = await backendLogin(emailOrUsername, password)
       if (res.success && res.kind === "backend") {
         setBackendUserKind("backend")
+        if (res.django?.ok) setBackendSessionConnected(true)
         setUser(res.user)
         return {
           success: true,
@@ -204,6 +229,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
         }
       }
       if (!res.success && res.kind === "backend") {
+        if (!(res.django?.ok ?? false)) setBackendSessionConnected(false)
         return {
           success: false,
           error: res.error,
@@ -231,6 +257,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     }
     persistDemoUser(demoUser)
     setBackendUserKind("demo")
+    setBackendSessionConnected(true)
     setUser(demoUser)
     return {
       success: true,
@@ -249,6 +276,7 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
       }
     })()
     setUser(null)
+    setBackendSessionConnected(false)
     setBackendUserKind("none")
     try {
       void DEMO_USER_STORAGE_KEY
@@ -261,8 +289,11 @@ function AuthProviderInner({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
-        isAuthenticated: !!user,
+        isAuthenticated: USE_BACKEND_API
+          ? backendSessionConnected && !!user
+          : !!user,
         authLoading,
+        backendSessionConnected,
         login,
         logout,
         backendUserKind,
