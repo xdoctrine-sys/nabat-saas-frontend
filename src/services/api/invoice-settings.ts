@@ -3,6 +3,7 @@ import {
   API_BASE_URL,
   USE_BACKEND_API,
   USE_DEMO_AUTH,
+  buildUrl,
   type ApiRequestOptions,
 } from "./client"
 import type { InvoiceSettings, InvoicePaperSize } from "@/settings/invoice-settings"
@@ -376,13 +377,16 @@ export async function patchBackendInvoiceSettings(
    ======================================================*/
 
 const PREVIEW_PDF_ENDPOINT = "/saas/settings/invoice/preview-pdf/"
-const SAMPLE_ORDER_INVOICE_PATH = "/erp/orders/1045/invoice.pdf"
+const SAAS_ORDER_INVOICE_PATH = "/saas/orders/ORDER_ID_PLACEHOLDER/invoice.pdf"
 
 /**
  * Construit un URL PDF backend réel credentials:include pour <iframe src>.
  * Priorité:
- *   1) preview endpoint dédié si availableBackendPreview=true
- *   2) sinon /erp/orders/<id>/invoice.pdf (fallback sample NB-1045).
+ *   1) preview endpoint dédié si useBackendPreviewEndpoint=true
+ *   2) sinon fallback = même preview endpoint sans order_id.
+ *
+ * IMPORTANT: utilise buildUrl() qui injecte /api/ (voir client.ts buildUrl:
+ *   `${API_BASE_URL}/api${cleanPath}`
  *
  * credentials via cookies (include auto pour requests GET navigateur iframe cross-origin
  * si SameSite=None + Secure côté backend Django).
@@ -391,20 +395,12 @@ export function buildBackendInvoicePreviewUrl(opts?: {
   sampleOrderId?: number | string
   useBackendPreviewEndpoint?: boolean
 }): string {
-  const base = API_BASE_URL || ""
   const usePreview = opts?.useBackendPreviewEndpoint ?? true
-  const sampleId = (opts?.sampleOrderId ?? "1045").toString().replace(/^#/, "")
   if (usePreview) {
-    return (
-      base +
-      PREVIEW_PDF_ENDPOINT +
-      (PREVIEW_PDF_ENDPOINT.includes("?") ? "&" : "?") +
-      "_ts=" +
-      Date.now().toString()
-    )
+    return buildBackendSettingsInvoicePreviewUrl({ selectedOrderId: opts?.sampleOrderId ?? null })
   }
-  const sample = SAMPLE_ORDER_INVOICE_PATH.replace("1045", sampleId)
-  return base + sample + (sample.includes("?") ? "&" : "?") + "_ts=" + Date.now().toString()
+  // Fallback (no preview endpoint = même endpoint preview sans order_id.
+  return buildBackendSettingsInvoicePreviewUrl({ selectedOrderId: null })
 }
 
 /**
@@ -412,19 +408,20 @@ export function buildBackendInvoicePreviewUrl(opts?: {
  *
  * Exigence #4: /api/saas/orders/{order.id}/invoice.pdf
  *
+ * Utilise buildUrl() → prefixe automatique /api/.
  * Ajoute ?_ts=<nonce> pour bypass cache CDN/browser iframe.
  */
 export function buildBackendSaasOrderInvoicePdfUrl(orderId: string | number): string {
-  const base = API_BASE_URL || ""
   const id = String(orderId).trim().replace(/^#/, "")
   const path = `/saas/orders/${encodeURIComponent(id)}/invoice.pdf`
-  return base + path + (path.includes("?") ? "&" : "?") + "_ts=" + Date.now().toString()
+  const base = buildUrl(path)
+  return base + (base.includes("?") ? "&" : "?") + "_ts=" + Date.now().toString()
 }
 
 /**
  * Alias backward-compat utilisé par recent-orders.tsx / order-details-view.tsx.
  * Signature garde option `useOrderNumber` (ignorée car l'id ou orderNumber est déjà
- * normalisé avant appel — on passe directement la valeur orderId).
+ * normalisé avant appel).
  */
 export function buildBackendOrderInvoiceUrl(
   orderId: string | number,
@@ -437,19 +434,20 @@ export function buildBackendOrderInvoiceUrl(
  * Construit un URL PDF preview backend settings avec order_id selectionné.
  * Exigence #3: /api/saas/settings/invoice/preview-pdf/?order_id={selectedOrderId}&_ts=<nonce>
  *
+ * Utilise buildUrl() → prefix automatique /api/.
  * Si selectedOrderId est null/undefined → preview sans order_id specifique (backend sample default).
  */
 export function buildBackendSettingsInvoicePreviewUrl(opts?: {
   selectedOrderId?: string | number | null
 }): string {
-  const base = API_BASE_URL || ""
   const path = "/saas/settings/invoice/preview-pdf/"
+  const base = buildUrl(path)
   const query: string[] = []
   if (opts?.selectedOrderId != null && String(opts.selectedOrderId).trim().length > 0) {
     query.push("order_id=" + encodeURIComponent(String(opts.selectedOrderId).trim()))
   }
   query.push("_ts=" + Date.now().toString())
-  return base + path + "?" + query.join("&")
+  return base + (base.includes("?") ? "&" : "?") + query.join("&")
 }
 
 /**
