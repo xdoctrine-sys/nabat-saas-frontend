@@ -18,6 +18,7 @@ import { fetchProducts, type BackendProductsResult } from "@/services/api/produc
 import { USE_BACKEND_API } from "@/services/api/client"
 import type { CreatedOrder } from "@/services/demo-orders-create"
 import type { CreateOrderBackendResult } from "@/services/api/orders"
+import { useAuth } from "@/hooks/AuthContext"
 
 export interface PosViewProps {
   draft: OrderDraft
@@ -34,14 +35,6 @@ const uid = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
 const PRODUCTS_PAGE_SIZE = 20
-
-function hasStoredToken(): boolean {
-  try {
-    return !!window?.localStorage?.getItem("NABAT_SAAS_TOKEN")?.trim()
-  } catch {
-    return false
-  }
-}
 
 function buildCategoryFilterOptions(
   result: BackendProductsResult | null
@@ -132,11 +125,13 @@ export function PosView({
     backendResultRef.current = backendResult
   }, [backendResult])
 
+  const { backendSessionConnected, isAuthenticated, authLoading: authLoadingGlobal } = useAuth()
+
   const loadPage = React.useCallback(async (targetPage: number, mode: "replace" | "append") => {
     if (loadingRef.current) return
     loadingRef.current = true
     try {
-      console.info("[ProductsStep] fetch page", { page: targetPage, mode })
+      console.info("[ProductsStep] fetch products page=" + targetPage + " mode=" + mode + " auth_session_connected=" + String(backendSessionConnected) + " authLoading_global=" + String(authLoadingGlobal))
       if (!USE_BACKEND_API) {
         const demoResult: BackendProductsResult = {
           kind: "demo",
@@ -169,10 +164,36 @@ export function PosView({
         setProductsError(null)
         setLoadMoreError(null)
         loadMoreErrorRef.current = null
-        console.info("[ProductsStep] success", { page: targetPage, mode, count: demoResult.products.length, hasNext: false })
+        console.info("[ProductsStep] products loaded count=" + demoResult.products.length + " page=" + targetPage + " mode=" + mode + " hasNext=false (demo)")
         return
       }
-      if (!hasStoredToken()) {
+      const authReady =
+        !authLoadingGlobal &&
+        (backendSessionConnected === true || isAuthenticated === true)
+      if (authLoadingGlobal) {
+        const pending: BackendProductsResult = {
+          kind: "backend",
+          products: [],
+          error: null,
+          rawCategories: [],
+          pagination: { page: 1, pageSize: PRODUCTS_PAGE_SIZE, count: 0, hasNext: false },
+        }
+        if (mode === "replace") {
+          setBackendResult(pending)
+          backendResultRef.current = pending
+          setProductsList([])
+          setProductsError(null)
+          setLoadingInitial(true)
+          setHasNext(false)
+          setPage(1)
+          pageRef.current = 1
+        } else {
+          setLoadingMore(true)
+        }
+        console.warn("[ProductsStep] waiting for backend session verification (auth loading)")
+        return
+      }
+      if (!authReady) {
         const empty: BackendProductsResult = {
           kind: "backend",
           products: [],
@@ -192,9 +213,10 @@ export function PosView({
         } else {
           setLoadingMore(false)
         }
-        console.warn("[ProductsStep] skipped — no token", { page: targetPage, mode })
+        console.warn("[ProductsStep] skipped — backend session not connected. Please sign in first.", { backendSessionConnected, isAuthenticated, authLoadingGlobal })
         return
       }
+      console.info("[ProductsStep] auth session connected=true → calling /api/products/ page=" + targetPage)
       if (mode === "replace") {
         setLoadingInitial(true)
         setProductsError(null)
@@ -238,7 +260,7 @@ export function PosView({
           setPage(targetPage)
           pageRef.current = targetPage
         }
-        console.info("[ProductsStep] success", { page: targetPage, mode, count: (result.products ?? []).length, hasNext: !!pg?.hasNext })
+        console.info("[ProductsStep] products loaded count=" + (result.products ?? []).length + " page=" + targetPage + " mode=" + mode + " hasNext=" + String(!!pg?.hasNext))
       } catch (err) {
         console.error("[ProductsStep] failed", err)
         const msg = err instanceof Error ? err.message : String(err)
@@ -266,7 +288,7 @@ export function PosView({
     } finally {
       loadingRef.current = false
     }
-  }, [])
+  }, [backendSessionConnected, isAuthenticated, authLoadingGlobal])
 
   React.useEffect(() => {
     console.info("[ProductsStep] render", {
