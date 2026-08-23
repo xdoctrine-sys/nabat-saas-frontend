@@ -1,30 +1,36 @@
-import { FileText, Printer, Download, Share2 } from "lucide-react"
+import { FileText, Eye, Download, Share2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 export interface OrderInvoiceSectionProps {
   orderNumber: string
-  onPrint?: () => void
+  onView?: () => void
   onDownload?: () => void
   onShare?: () => void
-  busyPrint?: boolean
+  busyView?: boolean
   busyDownload?: boolean
   busyShare?: boolean
   disabled?: boolean
   className?: string
+  onPrint?: () => void
+  busyPrint?: boolean
 }
 
 export function OrderInvoiceSection({
   orderNumber,
-  onPrint,
+  onView,
   onDownload,
   onShare,
-  busyPrint,
+  busyView,
   busyDownload,
   busyShare,
   disabled = false,
   className,
+  onPrint,
+  busyPrint,
 }: OrderInvoiceSectionProps) {
+  const handleView = onView ?? onPrint
+  const isBusyView = busyView ?? busyPrint ?? false
   return (
     <section className={cn("space-y-0 p-0 sm:p-0", className)}>
       <div className="flex items-center gap-2 border-y border-sidebar-border bg-sidebar-accent/70 px-4 py-3 sm:px-6">
@@ -48,11 +54,11 @@ export function OrderInvoiceSection({
               type="button"
               variant="outline"
               size="sm"
-              onClick={onPrint}
-              disabled={busyPrint}
+              onClick={handleView}
+              disabled={isBusyView}
             >
-              <Printer className="mr-1.5 h-4 w-4" />
-              Print
+              <Eye className="mr-1.5 h-4 w-4" />
+              View Invoice
             </Button>
             <Button
               type="button"
@@ -62,7 +68,7 @@ export function OrderInvoiceSection({
               disabled={busyDownload}
             >
               <Download className="mr-1.5 h-4 w-4" />
-              Download PDF
+              Download Invoice PDF
             </Button>
             <Button
               type="button"

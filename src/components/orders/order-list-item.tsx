@@ -1,6 +1,14 @@
+import * as React from "react"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { DemoOrder, OrderStatus } from "@/data/demo-orders"
+import {
+  buildBackendSaasOrderInvoicePdfUrl,
+  openBackendInvoiceInNewTab,
+} from "@/services/api/invoice-settings"
+import { USE_BACKEND_API } from "@/services/api/client"
+import { FileText, Download } from "lucide-react"
 
 const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "destructive"> = {
   New: "default",
@@ -44,33 +52,73 @@ export function OrderListItem({ order, selected, onSelect }: OrderListItemProps)
   const createdAt = order.createdAt instanceof Date && !isNaN(order.createdAt.getTime()) ? order.createdAt : null
   const dateLabel = createdAt ? formatDateLabel(createdAt) : formatTimeOrFallback(order)
 
+  const orderId = (order.id ?? order.orderNumber) as string | number
+  const invoicePdfUrl = buildBackendSaasOrderInvoicePdfUrl(orderId)
+
+  const handleViewInvoice = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    openBackendInvoiceInNewTab(invoicePdfUrl)
+  }
+  const handleDownloadInvoice = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    openBackendInvoiceInNewTab(invoicePdfUrl)
+  }
+
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(order)}
+    <div
       className={cn(
-        "flex w-full flex-col items-start gap-2 border-b p-4 text-left text-sm leading-tight last:border-b-0 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+        "flex w-full flex-col items-start border-b last:border-b-0 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         selected && "bg-sidebar-accent text-sidebar-accent-foreground"
       )}
     >
-      <div className="flex w-full items-start gap-2">
-        <span className="truncate font-medium text-foreground">{order.customerName}</span>
-        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground leading-5">
-          {dateLabel}
-        </span>
-      </div>
-      <div className="w-full">
-        <div className="font-semibold text-sidebar-foreground">{order.orderNumber}</div>
-        <div className="mt-1 flex w-full items-center gap-2">
-          <span className="truncate text-xs text-muted-foreground">
-            {order.itemsCount} items · QAR {order.total}
+      <button
+        type="button"
+        onClick={() => onSelect(order)}
+        className="flex w-full flex-col items-start gap-2 p-4 text-left text-sm leading-tight"
+      >
+        <div className="flex w-full items-start gap-2">
+          <span className="truncate font-medium text-foreground">{order.customerName}</span>
+          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground leading-5">
+            {dateLabel}
           </span>
-          <Badge variant={statusVariant[order.status]} className="ml-auto shrink-0">
-            {order.status}
-          </Badge>
         </div>
-      </div>
-    </button>
+        <div className="w-full">
+          <div className="font-semibold text-sidebar-foreground">{order.orderNumber}</div>
+          <div className="mt-1 flex w-full items-center gap-2">
+            <span className="truncate text-xs text-muted-foreground">
+              {order.itemsCount} items · QAR {order.total}
+            </span>
+            <Badge variant={statusVariant[order.status]} className="ml-auto shrink-0">
+              {order.status}
+            </Badge>
+          </div>
+        </div>
+      </button>
+      {USE_BACKEND_API && orderId != null && String(orderId).trim().length > 0 ? (
+        <div className="flex w-full items-center gap-2 px-4 pb-4 pt-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleViewInvoice}
+            className="h-7 flex-1 px-2 text-[10.5px]"
+          >
+            <FileText className="mr-1 h-3 w-3" />
+            View Invoice
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadInvoice}
+            className="h-7 flex-1 px-2 text-[10.5px]"
+          >
+            <Download className="mr-1 h-3 w-3" />
+            Download Invoice PDF
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }
 

@@ -110,6 +110,43 @@ export interface ApiWhatsAppTestConnectionRaw {
   connection_snapshot?: ApiWhatsAppStatusRaw | null
 }
 
+/* =========================================================================
+   REFRESH ENDPOINT — POST /saas/whatsapp/status/refresh/ (backend source of truth meta check)
+   =======================================================================*/
+
+export interface ApiWhatsAppStatusRefreshRaw {
+  // Same fields as ApiWhatsAppStatusRaw — backend returns refreshed status snapshot.
+  connected: boolean
+  connection_status?: string | null
+  error_message?: string | null
+  webhook_configured: boolean
+  business_number?: string | null
+  waba_id_masked?: string | null
+  phone_number_id_masked?: string | null
+  meta_app_id_masked?: string | null
+  graph_api_version?: string | null
+  last_connected_at?: string | null
+  secrets_status?: ApiWhatsAppSecretStatusRaw[] | null
+  // Refresh diagnostics — SAFE, NEVER contains tokens/secrets, just http/code booleans.
+  refresh_executed?: boolean | null
+  save_ok?: boolean | null
+  refresh_meta_http_status?: number | null
+  refresh_meta_code?: string | null
+  refresh_meta_error_safe?: string | null
+}
+
+export interface WhatsAppStatusRefreshDiagnostics {
+  refresh_executed: boolean
+  save_ok: boolean
+  refresh_meta_http_status: number | null
+  refresh_meta_code: string | null
+  refresh_meta_error_safe: string | null
+}
+
+export interface WhatsAppStatusRefreshResult extends WhatsAppStatusBundle {
+  diagnostics: WhatsAppStatusRefreshDiagnostics
+}
+
 export interface ApiWhatsAppWebhookStatusRaw {
   url: string
   verification_status: string
@@ -335,6 +372,131 @@ export async function getWhatsAppStatus(
       err,
       notify
     )
+  }
+}
+
+/* -------------------------------------------------------------------------
+   refreshWhatsAppStatus — BUTTON ONLY (not initial load)
+   Appelle POST /saas/whatsapp/status/refresh/ → backend exécute un vrai check Meta Cloud API
+   (bypass cache). Retourne le même shape que /status/ + les diagnostics
+   refresh_executed / save_ok / refresh_meta_http_status / refresh_meta_code.
+   ------------------------------------------------------------------------- */
+export async function refreshWhatsAppStatus(
+  notify?: (title: string, message: string, variant?: "default" | "destructive") => void,
+  opts?: ApiRequestOptions
+): Promise<WhatsAppStatusRefreshResult> {
+  const fallbackConnection: WhatsAppConnectionStatus = {
+    connected: false,
+    webhookConfigured: false,
+    graphApiVersion: "v20.0",
+    connectionStatus: "NOT_CONFIGURED",
+  }
+  const fallbackDiagnostics: WhatsAppStatusRefreshDiagnostics = {
+    refresh_executed: false,
+    save_ok: false,
+    refresh_meta_http_status: null,
+    refresh_meta_code: null,
+    refresh_meta_error_safe: null,
+  }
+  if (!USE_BACKEND_API) {
+    return {
+      connection: fallbackConnection,
+      secrets: DEFAULT_SECRETS_FALLBACK.slice(),
+      diagnostics: fallbackDiagnostics,
+    }
+  }
+  // Exigence #2 + #3: POST /status/refresh/, credentials:include (DEFAULT USE_BACKEND_API)
+  // Exigence #5: console safe [wa:refresh] calling + response.
+  if (typeof console !== "undefined") {
+    try {
+      console.info("[wa:refresh] calling /saas/whatsapp/status/refresh/")
+    } catch {
+      void 0
+    }
+  }
+  try {
+    const raw = await apiFetch<ApiWhatsAppStatusRefreshRaw>(
+      "/saas/whatsapp/status/refresh/",
+      {
+        method: "POST",
+        ...opts,
+        // Pas de body JSON pour éviter preflight inutile, backend doit accepter POST vide.
+        // Si backend a besoin d'un body vide JSON, il faut overrider ici avec body:{}.
+        // Mais actuel: Mode A WHATWG simple request → pas Content-Type → pas OPTIONS.
+        skipJsonContentType: true,
+        skipCsrfHeader: true,
+      }
+    )
+    const secrets = mapSecretsRawToUi(
+      raw?.secrets_status ?? null,
+      DEFAULT_SECRETS_FALLBACK.slice()
+    )
+    const connection = mapStatusRawToUi(
+      raw as unknown as ApiWhatsAppStatusRaw,
+      fallbackConnection,
+      secrets
+    )
+    const diagnostics: WhatsAppStatusRefreshDiagnostics = {
+      refresh_executed: Boolean(raw?.refresh_executed ?? false),
+      save_ok: Boolean(raw?.save_ok ?? false),
+      refresh_meta_http_status:
+        typeof raw?.refresh_meta_http_status === "number" ? raw.refresh_meta_http_status : null,
+      refresh_meta_code:
+        typeof raw?.refresh_meta_code === "string" && raw.refresh_meta_code.trim().length > 0
+          ? raw.refresh_meta_code
+          : null,
+      refresh_meta_error_safe:
+        typeof raw?.refresh_meta_error_safe === "string" &&
+        raw.refresh_meta_error_safe.trim().length > 0
+          ? raw.refresh_meta_error_safe
+          : null,
+    }
+    // Exigence #5 + #7: console safe response.
+    if (typeof console !== "undefined") {
+      try {
+        console.info("[wa:refresh] response", {
+          connection_status: raw?.connection_status ?? null,
+          refresh_executed: diagnostics.refresh_executed,
+          save_ok: diagnostics.save_ok,
+          refresh_meta_http_status: diagnostics.refresh_meta_http_status,
+          refresh_meta_code: diagnostics.refresh_meta_code,
+        })
+      } catch {
+        void 0
+      }
+      // Exigence #7: si save_ok=false ou meta_http_status ou meta_error_safe → warn.
+      if (
+        diagnostics.save_ok === false ||
+        diagnostics.refresh_meta_http_status !== null ||
+        diagnostics.refresh_meta_error_safe !== null
+      ) {
+        try {
+          console.warn("[wa:refresh] backend diagnostics", diagnostics)
+        } catch {
+          void 0
+        }
+      }
+    }
+    return { connection, secrets, diagnostics }
+  } catch (err) {
+    if (typeof console !== "undefined") {
+      try {
+        const msg = err instanceof Error ? err.message : String(err)
+        console.warn("[wa:refresh] error", msg)
+      } catch {
+        void 0
+      }
+    }
+    return fallbackWarn(
+      "WhatsApp Refresh Status",
+      {
+        connection: fallbackConnection,
+        secrets: DEFAULT_SECRETS_FALLBACK.slice(),
+        diagnostics: fallbackDiagnostics,
+      },
+      err,
+      notify
+    ) as Promise<WhatsAppStatusRefreshResult>
   }
 }
 

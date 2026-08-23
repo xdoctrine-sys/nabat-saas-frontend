@@ -33,10 +33,12 @@ export const DEFAULT_INVOICE_SETTINGS: InvoiceSettings = {
   companyName: "NABAT",
   companyNameArabic: "نبات",
   logoDataUrl: null,
-  address: "Doha, Qatar",
-  phone: "+974 5000 0000",
-  email: "hello@nabat.example",
-  website: "nabat.example",
+  address: "",
+  phone: "",
+  email: "",
+  // Exigence #8/#10: production-safe fallback réel — PAS nabat.example en fallback.
+  // Si endpoint backend GET /saas/settings/invoice/ est 404, ce site réel est affiché.
+  website: "https://nabat.online",
   invoiceTitle: "Invoice",
   invoicePrefix: "NB-",
   showLogo: true,

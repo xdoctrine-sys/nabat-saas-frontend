@@ -18,7 +18,9 @@ import { USE_BACKEND_API } from "@/services/api/client"
 import { useAuth } from "@/hooks/AuthContext"
 import {
   getWhatsAppStatus,
+  refreshWhatsAppStatus,
   type WhatsAppStatusBundle,
+  type WhatsAppStatusRefreshDiagnostics,
 } from "@/services/api/whatsapp"
 import {
   DEFAULT_WHATSAPP_CONNECTION,
@@ -148,6 +150,7 @@ export function WhatsAppBusinessSettings() {
   const [connection, setConnection] = React.useState<WhatsAppConnectionStatus | null>(null)
   const [secrets, setSecrets] = React.useState<WhatsAppBackendSecretStatus[] | null>(null)
   const [statusLoading, setStatusLoading] = React.useState(false)
+  const [refreshLoading, setRefreshLoading] = React.useState(false)
   const [statusError, setStatusError] = React.useState<string | null>(null)
   const [lastCheckedAt, setLastCheckedAt] = React.useState<string | null>(null)
 
@@ -161,7 +164,10 @@ export function WhatsAppBusinessSettings() {
     }
   }, [])
 
-  const loadStatus = React.useCallback(async () => {
+  /* ------------------------------------------------------------------
+     loadInitialStatus — EXIGENCE #1: chargement initial GET /status/ (cache ok)
+     ------------------------------------------------------------------ */
+  const loadInitialStatus = React.useCallback(async () => {
     const reqId = ++nonceRef.current
     setStatusLoading(true)
     setStatusError(null)
@@ -192,10 +198,94 @@ export function WhatsAppBusinessSettings() {
     }
   }, [toast])
 
+  /* ------------------------------------------------------------------
+     refreshStatus — EXIGENCE #2: bouton Refresh Status → POST /status/refresh/
+     Backend exécute un vrai check Meta Cloud API (bypass cache).
+     ------------------------------------------------------------------ */
+  const refreshStatus = React.useCallback(async () => {
+    const reqId = ++nonceRef.current
+    setRefreshLoading(true)
+    setStatusError(null)
+    try {
+      const result = await refreshWhatsAppStatus((title, message, variant) => {
+        try {
+          toast({
+            variant: (variant === "destructive" ? "destructive" : "default") as any,
+            title,
+            description: message,
+            duration: 6000,
+          })
+        } catch {
+          void 0
+        }
+      })
+      if (reqId !== nonceRef.current || !isMountedRef.current) return
+      // Exigence #4: Mettre à jour l'état UI avec le JSON retourné.
+      setConnection(result.connection)
+      setSecrets(result.secrets)
+      setLastCheckedAt(new Date().toISOString())
+      // Exigence #8: toast success/error simple (pas logout, pas mock, pas POST autre)
+      const diag: WhatsAppStatusRefreshDiagnostics = result.diagnostics
+      if (diag.save_ok === false || diag.refresh_meta_error_safe) {
+        try {
+          toast({
+            variant: "destructive",
+            title: "WhatsApp refresh saved with warnings",
+            description:
+              diag.refresh_meta_error_safe ??
+              `Backend saved status but save_ok=false (http ${
+                diag.refresh_meta_http_status ?? "unknown"
+              })`,
+            duration: 6000,
+          })
+        } catch {
+          void 0
+        }
+      } else {
+        try {
+          toast({
+            variant: "default",
+            title: "WhatsApp status refreshed",
+            description: diag.refresh_executed
+              ? `Meta check ok — HTTP ${diag.refresh_meta_http_status ?? 200} (${
+                  diag.refresh_meta_code ?? "success"
+                })`
+              : "Backend returned cached status.",
+            duration: 4500,
+          })
+        } catch {
+          void 0
+        }
+      }
+    } catch (err) {
+      if (reqId !== nonceRef.current || !isMountedRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      setStatusError(msg)
+      try {
+        toast({
+          variant: "destructive",
+          title: "WhatsApp refresh failed",
+          description: msg,
+          duration: 6000,
+        })
+      } catch {
+        void 0
+      }
+    } finally {
+      if (reqId === nonceRef.current && isMountedRef.current) {
+        setRefreshLoading(false)
+      }
+    }
+  }, [toast])
+
+  /* ------------------------------------------------------------------
+     Chargement initial seulement — pas de refresh au mount.
+     ------------------------------------------------------------------ */
   React.useEffect(() => {
     if (!hasSessionForApis) return
-    void loadStatus()
-  }, [loadStatus, hasSessionForApis])
+    void loadInitialStatus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSessionForApis])
 
   const connectionData = connection ?? DEFAULT_WHATSAPP_CONNECTION
   const secretsData = secrets && secrets.length > 0 ? secrets : null
@@ -246,12 +336,17 @@ export function WhatsAppBusinessSettings() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void loadStatus()}
-            disabled={statusLoading || !hasSessionForApis || !USE_BACKEND_API}
+            onClick={() => void refreshStatus()}
+            disabled={statusLoading || refreshLoading || !hasSessionForApis || !USE_BACKEND_API}
             className="h-8 px-3 text-[11.5px]"
             aria-label="Refresh WhatsApp status"
           >
-            <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", statusLoading && "animate-spin")} />
+            <RefreshCw
+              className={cn(
+                "mr-1.5 h-3.5 w-3.5",
+                (statusLoading || refreshLoading) && "animate-spin"
+              )}
+            />
             Refresh Status
           </Button>
         </div>

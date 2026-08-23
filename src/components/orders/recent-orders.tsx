@@ -28,10 +28,12 @@ import { CreateOrderWizard } from "@/components/orders/create-order/create-order
 import { OrderSuccessDialog } from "@/components/orders/create-order/order-success-dialog"
 import type { CreatedOrder } from "@/services/demo-orders-create"
 import type { CreateOrderBackendResult } from "@/services/api/orders"
+// Exigence #4: jsPDF / generateInvoicePdf local frontend generator remplacé par backend PDF officiel.
+// Conserver import legacy seulement si USE_BACKEND_API=false (fallback demo build local).
 import {
-  generateInvoicePdf,
-  printInvoicePdf,
-  downloadInvoicePdf,
+  generateInvoicePdf as _legacyGenerateInvoicePdf,
+  printInvoicePdf as _legacyPrintInvoicePdf,
+  downloadInvoicePdf as _legacyDownloadInvoicePdf,
   type InvoicePdfResult,
 } from "@/services/invoice-pdf"
 import {
@@ -42,6 +44,10 @@ import {
 import { OrdersWorkspaceContext } from "@/contexts/orders-workspace"
 import { fetchOrdersList } from "@/services/api/orders"
 import { USE_BACKEND_API } from "@/services/api/client"
+import {
+  buildBackendOrderInvoiceUrl,
+  openBackendInvoiceInNewTab,
+} from "@/services/api/invoice-settings"
 
 interface MinimalToast {
   toast: (opts: {
@@ -210,11 +216,23 @@ export function RecentOrders({
 
   const getOrGenerateInvoice = React.useCallback(
     async (order: CreatedOrder): Promise<InvoicePdfResult> => {
+      // Exigence #4: En USE_BACKEND_API=true → pas de génération PDF côté frontend;
+      //   on n'a plus besoin de blob invoice local pour Print/Download.
+      // Si USE_BACKEND_API=false → fallback legacy jsPDF (mode demo/local).
+      if (USE_BACKEND_API) {
+        // Retourner un stub minimal — Print/Download utiliseront le backend URL directement.
+        return {
+          file: new File([""], `${order.orderNumber}-invoice.pdf`, { type: "application/pdf" }),
+          url: buildBackendOrderInvoiceUrl(order.id ?? order.orderNumber, {
+            useOrderNumber: typeof order.id === "undefined" || String(order.id).length === 0,
+          }),
+        }
+      }
       const cached = invoiceFileRef.current
       if (cached && cached.file.name.includes(order.orderNumber)) {
         return cached
       }
-      const result = await generateInvoicePdf(order)
+      const result = await _legacyGenerateInvoicePdf(order)
       invoiceFileRef.current = result
       return result
     },
@@ -225,8 +243,19 @@ export function RecentOrders({
     if (!createdOrder) return
     try {
       setUiBusy(true)
-      const invoice = await getOrGenerateInvoice(createdOrder)
-      printInvoicePdf(invoice.file)
+      if (USE_BACKEND_API) {
+        // Exigence #6: Pas de génération locale, ouvre backend PDF officiel.
+        const url = buildBackendOrderInvoiceUrl(createdOrder.id ?? createdOrder.orderNumber, {
+          useOrderNumber:
+            typeof createdOrder.id === "undefined" || String(createdOrder.id).length === 0,
+        })
+        // Impossible de "print" via JS cross-origin depuis iframe (browser CORS).
+        // → Ouvrir backend PDF dans nouvel onglet (utilisateur clique print de son côté)
+        openBackendInvoiceInNewTab(url)
+      } else {
+        const invoice = await getOrGenerateInvoice(createdOrder)
+        _legacyPrintInvoicePdf(invoice.file)
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error("[print-invoice] failed", msg)
@@ -239,8 +268,23 @@ export function RecentOrders({
     if (!createdOrder) return
     try {
       setUiBusy(true)
-      const invoice = await getOrGenerateInvoice(createdOrder)
-      await shareInvoice({ order: createdOrder, pdfFile: invoice.file })
+      // shareInvoice() a besoin d'un File PDF — impossible à récupérer cross-origin
+      // depuis backend Django (/erp/orders/<id>/invoice.pdf credentials:include blob).
+      // Si USE_BACKEND_API=true → fallback: partager l'URL backend du PDF + message.
+      if (USE_BACKEND_API) {
+        const pdfUrl = buildBackendOrderInvoiceUrl(
+          createdOrder.id ?? createdOrder.orderNumber,
+          {
+            useOrderNumber:
+              typeof createdOrder.id === "undefined" || String(createdOrder.id).length === 0,
+          }
+        )
+        const msg = buildShareMessage(createdOrder)
+        openWhatsAppWithMessage(msg + "\n\nPDF: " + pdfUrl)
+      } else {
+        const invoice = await getOrGenerateInvoice(createdOrder)
+        await shareInvoice({ order: createdOrder, pdfFile: invoice.file })
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error("[share-invoice] failed", msg)
@@ -263,8 +307,18 @@ export function RecentOrders({
     if (!createdOrder) return
     try {
       setUiBusy(true)
-      const invoice = await getOrGenerateInvoice(createdOrder)
-      downloadInvoicePdf(invoice.file)
+      if (USE_BACKEND_API) {
+        // Exigence #6: Ouvrir URL backend officielle (download se fait nativement
+        // dans l'onglet si le serveur renvoie Content-Disposition: attachment / inline).
+        const url = buildBackendOrderInvoiceUrl(createdOrder.id ?? createdOrder.orderNumber, {
+          useOrderNumber:
+            typeof createdOrder.id === "undefined" || String(createdOrder.id).length === 0,
+        })
+        openBackendInvoiceInNewTab(url)
+      } else {
+        const invoice = await getOrGenerateInvoice(createdOrder)
+        _legacyDownloadInvoicePdf(invoice.file)
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error("[download-pdf] failed", msg)
