@@ -76,9 +76,10 @@ const CURRENT_USER: CurrentUser = {
 }
 
 function recomputeTotals(lines: DemoOrderLineItem[], discountPct: number) {
-  const subtotal = lines.reduce((a, l) => a + l.lineTotal, 0)
+  const safeLines = Array.isArray(lines) ? lines : []
+  const subtotal = safeLines.reduce((a, l) => a + l.lineTotal, 0)
   const discountAmount = Math.round((subtotal * discountPct) / 100)
-  const itemsCount = lines.reduce((a, l) => a + l.quantity, 0)
+  const itemsCount = safeLines.reduce((a, l) => a + l.quantity, 0)
   return {
     subtotal,
     discountAmount,
@@ -88,8 +89,10 @@ function recomputeTotals(lines: DemoOrderLineItem[], discountPct: number) {
 }
 
 function relineUnitTotals(lines: DemoOrderLineItem[]): DemoOrderLineItem[] {
-  return lines.map((l) => {
-    const addonsSum = l.addons.reduce((s, a) => s + a.price, 0)
+  const safeLines = Array.isArray(lines) ? lines : []
+  return safeLines.map((l) => {
+    const safeAddons = Array.isArray(l?.addons) ? l.addons : []
+    const addonsSum = safeAddons.reduce((s, a) => s + a.price, 0)
     const base = l.unitPrice - addonsSum
     const unit = Math.max(base, 0) + addonsSum
     return {
@@ -101,15 +104,17 @@ function relineUnitTotals(lines: DemoOrderLineItem[]): DemoOrderLineItem[] {
 }
 
 function cloneOrderNotes(notes: OrderNote[]): OrderNote[] {
-  return notes.map((n) => ({
+  const safeNotes = Array.isArray(notes) ? notes : []
+  return safeNotes.map((n) => ({
     ...n,
-    attachments: n.attachments.map((a) => ({ ...a })),
-    author: { ...n.author },
-    targetRoles: [...n.targetRoles],
+    attachments: Array.isArray(n?.attachments) ? n.attachments.map((a) => ({ ...a })) : [],
+    author: n?.author ? { ...n.author } : { id: "unknown", name: "Unknown", role: "admin" as StaffRole },
+    targetRoles: Array.isArray(n?.targetRoles) ? [...n.targetRoles] : [],
   }))
 }
 
 function cloneSnapshot(order: DemoOrderDetail): Snapshot {
+  const safeLines = Array.isArray(order?.lines) ? order.lines : []
   return {
     customerName: order.customerName,
     mobileNumber: order.mobileNumber,
@@ -118,7 +123,10 @@ function cloneSnapshot(order: DemoOrderDetail): Snapshot {
       ...order.address,
       location: order.address.location ? { ...order.address.location } : undefined,
     },
-    lines: order.lines.map((l) => ({ ...l, addons: l.addons.map((a) => ({ ...a })) })),
+    lines: safeLines.map((l) => {
+      const safeAddons = Array.isArray(l?.addons) ? l.addons : []
+      return { ...l, addons: safeAddons.map((a) => ({ ...a })) }
+    }),
     discountPercentage: order.discountPercentage,
     discountInvalid: false,
   }

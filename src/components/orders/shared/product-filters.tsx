@@ -22,17 +22,19 @@ export function ProductFilters({
   options,
   className,
 }: ProductFiltersProps) {
+  const safeOptions = Array.isArray(options) ? options : []
+  const safeValue = value ?? "all"
   return (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
-      {options.map((o) => (
+      {safeOptions.map((o) => (
         <Button
           key={String(o.value)}
           type="button"
           size="sm"
-          variant={value === o.value ? "default" : "outline"}
+          variant={safeValue === o.value ? "default" : "outline"}
           onClick={() => onChange(o.value)}
           className="h-7 px-2.5 text-[11px]"
-          aria-pressed={value === o.value}
+          aria-pressed={safeValue === o.value}
         >
           {o.label}
         </Button>

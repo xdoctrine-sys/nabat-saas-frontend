@@ -625,3 +625,15 @@ export function fallbackWarn<T>(
   }
   return fallbackValue
 }
+
+export function normalizeArrayResponse<T = unknown>(data: unknown): T[] {
+  if (Array.isArray(data)) return data as T[]
+  if (data && typeof data === "object") {
+    const o = data as Record<string, unknown>
+    if (Array.isArray(o.results)) return o.results as T[]
+    if (Array.isArray(o.products)) return o.products as T[]
+    if (Array.isArray(o.items)) return o.items as T[]
+    if (Array.isArray(o.data)) return o.data as T[]
+  }
+  return []
+}

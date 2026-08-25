@@ -27,7 +27,7 @@ const DEFAULT_FILTER_OPTIONS: ProductFilterOption[] = [
 ]
 
 export interface SharedProductGridProps {
-  products: DemoProduct[]
+  products?: DemoProduct[]
   onAdd?: (product: DemoProduct) => void
   category?: "all" | ProductCategory
   onCategoryChange?: (v: "all" | ProductCategory) => void
@@ -102,8 +102,14 @@ export function SharedProductGrid({
     setInternalCols,
   ] = useProductGridColumns()
 
+  const safeProducts: DemoProduct[] = Array.isArray(products) ? products : []
+  const safeFilterOptions: ProductFilterOption[] = Array.isArray(filterOptions)
+    ? filterOptions
+    : DEFAULT_FILTER_OPTIONS
+
   const category = categoryProp ?? internalCat
-  const query = queryProp ?? internalQuery
+  const query = (queryProp ?? internalQuery) || ""
+  const selectedCategory = category ?? "all"
   const setCategory = onCategoryChangeProp ?? setInternalCat
   const setQuery = onQueryChangeProp ?? setInternalQuery
   const effectiveCols = columnsProp ?? internalCols
@@ -113,12 +119,12 @@ export function SharedProductGrid({
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    return products.filter((p) => {
-      if (category !== "all") {
-        if (p.category === category) {
+    return safeProducts.filter((p) => {
+      if (selectedCategory !== "all") {
+        if (p.category === selectedCategory) {
           // match standard bucket -> include
         } else if (p.backendCategory) {
-          const lowCat = String(category).toLowerCase()
+          const lowCat = String(selectedCategory).toLowerCase()
           const lowBc = String(p.backendCategory).toLowerCase()
           if (lowBc !== lowCat) return false
         } else {
@@ -128,7 +134,7 @@ export function SharedProductGrid({
       if (!q) return true
       return p.name.toLowerCase().includes(q)
     })
-  }, [products, category, query])
+  }, [safeProducts, selectedCategory, query])
 
   const colsClass = buildClassForCols(effectiveCols)
 
@@ -167,9 +173,9 @@ export function SharedProductGrid({
               ) : null}
 
               <ProductFilters
-                value={category}
+                value={category ?? "all"}
                 onChange={(v) => setCategory(v as "all" | ProductCategory)}
-                options={filterOptions}
+                options={safeFilterOptions}
               />
             </div>
 
@@ -195,9 +201,9 @@ export function SharedProductGrid({
                 />
               </div>
               <ProductFilters
-                value={category}
+                value={category ?? "all"}
                 onChange={(v) => setCategory(v as "all" | ProductCategory)}
-                options={filterOptions}
+                options={safeFilterOptions}
                 className="mt-3"
               />
             </div>

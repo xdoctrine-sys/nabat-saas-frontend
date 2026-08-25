@@ -27,11 +27,12 @@ export interface ChangeAddonDialogProps {
 function pickPotentialAddons(
   category: "plant" | "pot" | "plant_with_pot"
 ): DemoProduct[] {
+  const safeDemo: DemoProduct[] = Array.isArray(DEMO_PRODUCTS) ? DEMO_PRODUCTS : []
   if (category === "pot") {
-    return DEMO_PRODUCTS.filter((p) => p.category === "plant")
+    return safeDemo.filter((p) => p.category === "plant")
   }
   if (category === "plant" || category === "plant_with_pot") {
-    return DEMO_PRODUCTS.filter((p) => p.category === "pot")
+    return safeDemo.filter((p) => p.category === "pot")
   }
   return []
 }
@@ -44,8 +45,10 @@ export function ChangeAddonDialog({
   currentAddonProductIds,
   onSelect,
 }: ChangeAddonDialogProps) {
+  const safeCurrentIds: string[] = Array.isArray(currentAddonProductIds) ? currentAddonProductIds : []
   const addons = React.useMemo(() => pickPotentialAddons(lineProductCategory), [lineProductCategory])
-  const alreadySet = React.useMemo(() => new Set(currentAddonProductIds), [currentAddonProductIds])
+  const safeAddons: DemoProduct[] = Array.isArray(addons) ? addons : []
+  const alreadySet = React.useMemo(() => new Set(safeCurrentIds), [safeCurrentIds])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[80vh] overflow-hidden p-0 sm:max-w-2xl">
@@ -60,7 +63,7 @@ export function ChangeAddonDialog({
           </DialogClose>
         </DialogHeader>
         <div className="grid max-h-[60vh] grid-cols-2 gap-3 overflow-y-auto p-4 sm:p-5">
-          {addons.map((a) => {
+          {safeAddons.map((a) => {
             const already = alreadySet.has(a.id)
             return (
               <div
@@ -120,7 +123,7 @@ export function ChangeAddonDialog({
               </div>
             )
           })}
-          {addons.length === 0 && (
+          {safeAddons.length === 0 && (
             <div className="col-span-full flex h-24 items-center justify-center rounded-md border border-dashed border-border text-xs text-sidebar-foreground/60">
               No recommended add-ons available.
             </div>
