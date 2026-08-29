@@ -860,23 +860,28 @@ export function OrderDetailsView({
 
   const invoiceDisabled = editing
 
+  const sidebarThemeOverride =
+    "bg-sidebar text-sidebar-foreground [&_.text-foreground]:text-sidebar-foreground [&_.text-muted-foreground]:text-sidebar-foreground/60 [&_.bg-muted]:bg-sidebar-accent [&_.bg-muted.text-muted-foreground]:text-sidebar-accent-foreground [&_section]:border-t-sidebar-border [&_section.border-t]:border-t-sidebar-border [&_img.border-border]:border-sidebar-border [&_hr]:bg-sidebar-border [&_[role=separator]]:bg-sidebar-border [&_div.rounded-lg.border.border-border.border-border]:border-sidebar-border [&_div.bg-card.bg-card]:bg-card [&_.h-px.bg-border]:bg-sidebar-border [&_label]:text-sidebar-foreground/60 [&_.border-border.border-border]:border-sidebar-border"
+
   const view = (
     <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden bg-background">
-      <OrderDetailsHeader
-        orderNumber={order.orderNumber}
-        createdAt={order.createdAt}
-        status={liveSnapshot.status}
-        editing={editing}
-        onEdit={beginEdit}
-        onCancelEdit={cancelEdit}
-        onSave={save}
-        onStatusChange={setStatus}
-        className="border-b border-border px-0 sm:px-1"
-      />
-      <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[minmax(0,1.6fr)_minmax(340px,1fr)]">
-        <div className="min-h-0 flex flex-col overflow-hidden lg:border-r border-sidebar-border border-b lg:border-b-0 bg-sidebar text-sidebar-foreground [&_.text-foreground]:text-sidebar-foreground [&_.text-muted-foreground]:text-sidebar-foreground/60 [&_.bg-muted]:bg-sidebar-accent [&_.bg-muted.text-muted-foreground]:text-sidebar-accent-foreground [&_section]:border-t-sidebar-border [&_section.border-t]:border-t-sidebar-border [&_img.border-border]:border-sidebar-border [&_hr]:bg-sidebar-border [&_[role=separator]]:bg-sidebar-border [&_div.rounded-lg.border.border-border.border-border]:border-sidebar-border [&_div.bg-card.bg-card]:bg-card [&_.h-px.bg-border]:bg-sidebar-border [&_label]:text-sidebar-foreground/60 [&_.border-border.border-border]:border-sidebar-border">
+      <div className="grid min-h-0 flex-1 w-full overflow-hidden grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <div className={cn("min-h-0 min-w-0 flex flex-col overflow-hidden xl:border-r border-sidebar-border", sidebarThemeOverride)}>
+          <div className="shrink-0 border-b border-sidebar-border px-4 py-4 sm:px-5 sm:py-5 xl:px-6 xl:py-5">
+            <OrderDetailsHeader
+              orderNumber={order.orderNumber}
+              createdAt={order.createdAt}
+              status={liveSnapshot.status}
+              editing={editing}
+              onEdit={beginEdit}
+              onCancelEdit={cancelEdit}
+              onSave={save}
+              onStatusChange={setStatus}
+              className="!border-b-0 !bg-transparent !p-0 !pb-0"
+            />
+          </div>
           <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-0 divide-y divide-sidebar-border px-0 py-0 sm:px-0 sm:py-0 lg:pr-0">
+            <div className="flex flex-col gap-0 divide-y divide-sidebar-border px-4 py-0 sm:px-5 xl:px-6 xl:pr-5">
               <OrderCustomerSection
                 customerName={liveSnapshot.customerName}
                 mobileNumber={liveSnapshot.mobileNumber}
@@ -946,15 +951,18 @@ export function OrderDetailsView({
             </div>
           </ScrollArea>
         </div>
-        <div className="hidden min-h-0 lg:flex lg:flex-col">
-          <OrderActivity
-            events={initialActivity}
-            filter={filter}
-            onFilterChange={setFilter}
-            className="min-h-0 h-full flex-1 bg-transparent"
-            headerClassName="!bg-transparent"
-          />
-        </div>
+
+        <aside className="hidden xl:flex min-h-0 flex-col xl:border-l border-border bg-background overflow-y-auto">
+          <div className="w-full max-w-full xl:w-[420px] mx-auto h-full min-h-0">
+            <OrderActivity
+              events={initialActivity}
+              filter={filter}
+              onFilterChange={setFilter}
+              className="min-h-0 h-full flex-1 bg-transparent"
+              headerClassName="!bg-transparent"
+            />
+          </div>
+        </aside>
       </div>
 
       {isMobile && (
@@ -984,73 +992,88 @@ export function OrderDetailsView({
           </div>
           <div className="min-h-0 flex-1 md:hidden">
             {mobileTab === "details" ? (
-              <div className="md:hidden flex flex-col gap-0 divide-y divide-sidebar-border bg-sidebar text-sidebar-foreground [&_.text-foreground]:text-sidebar-foreground [&_.text-muted-foreground]:text-sidebar-foreground/60 [&_.bg-muted]:bg-sidebar-accent [&_.bg-muted.text-muted-foreground]:text-sidebar-accent-foreground [&_section]:border-t-sidebar-border [&_section.border-t]:border-t-sidebar-border [&_img.border-border]:border-sidebar-border [&_hr]:bg-sidebar-border [&_[role=separator]]:bg-sidebar-border [&_div.rounded-lg.border.border-border]:border-sidebar-border [&_div.bg-card]:bg-card [&_.h-px.bg-border]:bg-sidebar-border [&_label]:text-sidebar-foreground/60 [&_.border-border]:border-sidebar-border">
-                <OrderCustomerSection
-                  customerName={liveSnapshot.customerName}
-                  mobileNumber={liveSnapshot.mobileNumber}
-                  editing={editing}
-                  onCustomerNameChange={setCustomer}
-                  onMobileChange={setMobile}
-                  className="!border-t-0"
-                />
-                <OrderDeliverySection
-                  address={liveSnapshot.address}
-                  editing={editing}
-                  onZoneChange={setZone}
-                  onStreetChange={setStreet}
-                  onBuildingChange={setBuilding}
-                  onViewLocation={() => onViewLocation?.(liveSnapshot.address)}
-                  onChangeLocation={handleChangeLocation}
-                  className="!border-t-0"
-                />
-                <OrderDeliveryStatusSection
-                  delivery={liveSnapshot.delivery}
-                  onViewDelivery={onViewDelivery}
-                  className="!border-t-0"
-                />
-                <OrderNotesSection
-                  notes={liveNotes}
-                  orderId={order.id}
-                  currentUser={CURRENT_USER}
-                  editing={editing}
-                  onAddNote={handleAddNote}
-                  onEditNote={handleEditNote}
-                  onDeleteNote={handleDeleteNote}
-                  className="!border-t-0"
-                />
-                <OrderItemsSection
-                  lines={liveSnapshot.lines}
-                  editing={editing}
-                  onQuantityChange={setQty}
-                  onRemoveLine={removeLine}
-                  onToggleAddon={toggleAddon}
-                  onChangeAddon={openChangeAddon}
-                  onAddProduct={() => setAddProductOpen(true)}
-                  onRemoveAddon={removeAddonFromLine}
-                  onAddAddon={openChangeAddon}
-                  className="!border-t-0"
-                />
-                <OrderSummarySection
-                  subtotal={displayTotals.subtotal}
-                  discountPercentage={displayTotals.discountPercentage}
-                  discountAmount={displayTotals.discountAmount}
-                  total={displayTotals.total}
-                  discountInvalid={editing ? snapshot?.discountInvalid ?? false : false}
-                  onCheckDiscount={handleCheckDiscount}
-                  discountBusy={busy.discount}
-                  className="!border-t-0"
-                />
-                <OrderInvoiceSection
-                  orderNumber={order.orderNumber}
-                  onPrint={handlePrint}
-                  onDownload={handleDownload}
-                  onShare={handleShare}
-                  busyPrint={busy.print}
-                  busyDownload={busy.download}
-                  busyShare={busy.share}
-                  disabled={invoiceDisabled}
-                  className="!border-t-0"
-                />
+              <div className={cn("md:hidden flex flex-col gap-0 divide-y divide-sidebar-border", sidebarThemeOverride)}>
+                <div className="shrink-0 border-b border-sidebar-border px-4 py-4 sm:px-5">
+                  <OrderDetailsHeader
+                    orderNumber={order.orderNumber}
+                    createdAt={order.createdAt}
+                    status={liveSnapshot.status}
+                    editing={editing}
+                    onEdit={beginEdit}
+                    onCancelEdit={cancelEdit}
+                    onSave={save}
+                    onStatusChange={setStatus}
+                    className="!border-b-0 !bg-transparent !p-0 !pb-0"
+                  />
+                </div>
+                <div className="flex flex-col gap-0 divide-y divide-sidebar-border">
+                  <OrderCustomerSection
+                    customerName={liveSnapshot.customerName}
+                    mobileNumber={liveSnapshot.mobileNumber}
+                    editing={editing}
+                    onCustomerNameChange={setCustomer}
+                    onMobileChange={setMobile}
+                    className="!border-t-0"
+                  />
+                  <OrderDeliverySection
+                    address={liveSnapshot.address}
+                    editing={editing}
+                    onZoneChange={setZone}
+                    onStreetChange={setStreet}
+                    onBuildingChange={setBuilding}
+                    onViewLocation={() => onViewLocation?.(liveSnapshot.address)}
+                    onChangeLocation={handleChangeLocation}
+                    className="!border-t-0"
+                  />
+                  <OrderDeliveryStatusSection
+                    delivery={liveSnapshot.delivery}
+                    onViewDelivery={onViewDelivery}
+                    className="!border-t-0"
+                  />
+                  <OrderNotesSection
+                    notes={liveNotes}
+                    orderId={order.id}
+                    currentUser={CURRENT_USER}
+                    editing={editing}
+                    onAddNote={handleAddNote}
+                    onEditNote={handleEditNote}
+                    onDeleteNote={handleDeleteNote}
+                    className="!border-t-0"
+                  />
+                  <OrderItemsSection
+                    lines={liveSnapshot.lines}
+                    editing={editing}
+                    onQuantityChange={setQty}
+                    onRemoveLine={removeLine}
+                    onToggleAddon={toggleAddon}
+                    onChangeAddon={openChangeAddon}
+                    onAddProduct={() => setAddProductOpen(true)}
+                    onRemoveAddon={removeAddonFromLine}
+                    onAddAddon={openChangeAddon}
+                    className="!border-t-0"
+                  />
+                  <OrderSummarySection
+                    subtotal={displayTotals.subtotal}
+                    discountPercentage={displayTotals.discountPercentage}
+                    discountAmount={displayTotals.discountAmount}
+                    total={displayTotals.total}
+                    discountInvalid={editing ? snapshot?.discountInvalid ?? false : false}
+                    onCheckDiscount={handleCheckDiscount}
+                    discountBusy={busy.discount}
+                    className="!border-t-0"
+                  />
+                  <OrderInvoiceSection
+                    orderNumber={order.orderNumber}
+                    onPrint={handlePrint}
+                    onDownload={handleDownload}
+                    onShare={handleShare}
+                    busyPrint={busy.print}
+                    busyDownload={busy.download}
+                    busyShare={busy.share}
+                    disabled={invoiceDisabled}
+                    className="!border-t-0"
+                  />
+                </div>
               </div>
             ) : (
               <div className="md:hidden h-[65vh]">
