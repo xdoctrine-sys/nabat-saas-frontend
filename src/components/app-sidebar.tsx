@@ -3,6 +3,7 @@ import {
   Command,
   Home,
   ShoppingCart,
+  Package,
   Truck,
   Users,
   Settings as SettingsIcon,
@@ -36,6 +37,7 @@ export interface NavItem {
 const navItems: NavItem[] = [
   { title: "Home", url: "/", icon: Home },
   { title: "Orders", url: "/orders", icon: ShoppingCart },
+  { title: "Preparation", url: "/preparation", icon: Package },
   { title: "Delivery", url: "/delivery", icon: Truck },
   { title: "Customers", url: "#", icon: Users, disabled: true },
   { title: "Settings", url: "/settings", icon: SettingsIcon },

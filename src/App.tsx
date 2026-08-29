@@ -5,6 +5,7 @@ import { LoginPage } from "@/pages/LoginPage"
 import { HomePage } from "@/pages/HomePage"
 import { AppLayout } from "@/layouts/AppLayout"
 import { OrdersPage } from "@/pages/OrdersPage"
+import { PreparationPage } from "@/pages/PreparationPage"
 import { DeliveryPage } from "@/pages/DeliveryPage"
 import { SettingsPage } from "@/pages/SettingsPage"
 import { OrdersWorkspaceProvider } from "@/contexts/orders-workspace"
@@ -53,6 +54,16 @@ function App() {
                     <OrdersPage />
                   </AppLayout>
                 </OrdersWorkspaceProvider>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/preparation"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <PreparationPage />
+                </AppLayout>
               </ProtectedRoute>
             }
           />
