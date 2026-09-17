@@ -34,6 +34,9 @@ function formatLastMessageTime(d: Date, now = new Date()): string {
 }
 
 function lastPreview(conv: WhatsAppConversation): string {
+  if (typeof conv.lastMessageText === "string" && conv.lastMessageText.length > 0) {
+    return conv.lastMessageText
+  }
   const msgs = Array.isArray(conv.messages) ? conv.messages : []
   const last = msgs[msgs.length - 1]
   if (!last) return "No messages yet."
@@ -115,8 +118,8 @@ export function ConversationRow({
             {formatLastMessageTime(conversation.lastMessageAt, now)}
           </span>
         </div>
-        <div className="flex w-full items-center gap-1.5">
-          <span className="truncate text-[11.5px] leading-tight text-muted-foreground">
+        <div className="flex w-full items-start gap-1.5">
+          <span className="line-clamp-2 text-[11.5px] leading-snug text-muted-foreground break-words">
             {lastPreview(conversation)}
           </span>
           {conversation.unreadCount > 0 ? (

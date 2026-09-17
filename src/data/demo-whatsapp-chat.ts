@@ -123,6 +123,11 @@ export interface WhatsAppConversation {
   internalClosedAt?: Date | null
 
   messages: WhatsAppMessage[]
+
+  lastMessageText?: string | null
+  lastMessageType?: string | null
+  lastMessageDirection?: string | null
+  lastMessageStatus?: string | null
 }
 
 /* ========================================================================

@@ -128,6 +128,16 @@ export interface ApiWhatsAppConversationRaw {
 
   status: WhatsAppConversationStatus | string
   internal_closed_at?: string | null
+
+  last_message_text?: string | null
+  last_message_type?: string | null
+  last_message_direction?: string | null
+  last_message_status?: string | null
+
+  lastMessageText?: string | null
+  lastMessageType?: string | null
+  lastMessageDirection?: string | null
+  lastMessageStatus?: string | null
 }
 
 export interface ApiWhatsAppMessageRaw {
@@ -370,6 +380,25 @@ export function mapConversationRawToUi(
     internalClosedAt: pickRaw(any, "internal_closed_at", "internalClosedAt", null)
       ? parseDate(pickRaw(any, "internal_closed_at", "internalClosedAt", null) ?? null)
       : null,
+
+    lastMessageText: (pickRaw(any, "last_message_text", "lastMessageText", null) as
+      | string
+      | null
+      | undefined) ?? null,
+    lastMessageType: (pickRaw(any, "last_message_type", "lastMessageType", null) as
+      | string
+      | null
+      | undefined) ?? null,
+    lastMessageDirection: (pickRaw(
+      any,
+      "last_message_direction",
+      "lastMessageDirection",
+      null
+    ) as string | null | undefined) ?? null,
+    lastMessageStatus: (pickRaw(any, "last_message_status", "lastMessageStatus", null) as
+      | string
+      | null
+      | undefined) ?? null,
 
     messages: [],
   }
@@ -694,6 +723,10 @@ function normalizeMutationConversation(raw: unknown): WhatsAppConversation | nul
         reply_window_expires_at: (pick as any).replyWindowExpiresAt ?? null,
         status: (pick as any).status ?? "open",
         internal_closed_at: (pick as any).internalClosedAt ?? null,
+        last_message_text: (pick as any).lastMessageText ?? null,
+        last_message_type: (pick as any).lastMessageType ?? null,
+        last_message_direction: (pick as any).lastMessageDirection ?? null,
+        last_message_status: (pick as any).lastMessageStatus ?? null,
       }
       return mapConversationRawToUi(convRaw)
     }
