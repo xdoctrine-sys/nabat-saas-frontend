@@ -80,18 +80,6 @@ function App() {
             }
           />
           <Route
-            path="/delivery/:deliveryId"
-            element={
-              <ProtectedRoute>
-                <OrdersWorkspaceProvider>
-                  <AppLayout>
-                    <DeliveryPageWithParam />
-                  </AppLayout>
-                </OrdersWorkspaceProvider>
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path="/chat"
             element={
               <ProtectedRoute>
@@ -136,9 +124,4 @@ export default App
 function ChatPageWithRouteParam() {
   const { conversationId } = useParams<{ conversationId?: string }>()
   return <ChatPage focusConversationId={conversationId ?? null} />
-}
-
-function DeliveryPageWithParam() {
-  const { deliveryId } = useParams<{ deliveryId?: string }>()
-  return <DeliveryPage focusDeliveryId={deliveryId ?? null} />
 }

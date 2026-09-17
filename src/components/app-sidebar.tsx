@@ -30,7 +30,6 @@ import { DeliveriesSidebar } from "@/components/delivery/deliveries-sidebar"
 import { ConversationsSidebar as ChatConversationsSidebar } from "@/components/chat/conversations-sidebar"
 import {
   fetchChatConversations,
-  getCurrentStaffUserDemo,
 } from "@/services/api/whatsapp-chat"
 import type { WhatsAppConversation } from "@/data/demo-whatsapp-chat"
 
@@ -61,7 +60,6 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
   const location = useLocation()
   const navigate = useNavigate()
   const [conversationsState, setConversationsState] = React.useState<WhatsAppConversation[]>([])
-  const me = getCurrentStaffUserDemo()
 
   const chatSelectedId = React.useMemo<string | null>(() => {
     const m = location.pathname.match(/^\/chat\/([^?#/]+)/)
