@@ -87,7 +87,7 @@ export function ConversationsSidebar({
 
   return (
     <TooltipProvider delayDuration={100}>
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-border bg-sidebar">
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
         <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2.5">
           <div className="flex w-full items-center gap-2">
             <h2 className="text-[13px] font-semibold tracking-tight text-foreground">

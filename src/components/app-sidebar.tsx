@@ -77,7 +77,7 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
     const load = async () => {
       try {
         const res = await fetchChatConversations()
-        if (!cancelled) return
+        if (cancelled) return
         setConversationsState(res.conversations)
       } catch {
         if (!cancelled) setConversationsState([])
@@ -176,7 +176,12 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
       </Sidebar>
 
       {showSecondarySidebar ? (
-        <Sidebar collapsible="none" className="hidden flex-1 md:flex !w-auto transition-[width,opacity] duration-150 ease-linear">
+        <Sidebar collapsible="none" className={
+          "hidden flex-1 md:flex transition-[width,opacity] duration-150 ease-linear " +
+          (location.pathname.startsWith("/chat")
+            ? "min-w-[300px] md:min-w-[320px] !w-auto"
+            : "!w-auto")
+        }>
           {location.pathname.startsWith("/chat") ? (
             <ChatConversationsSidebar
               conversations={conversationsState}

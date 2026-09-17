@@ -518,6 +518,13 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     setAttachPreview([])
   }, [focusConversationId])
 
+  // --- Mobile view sync with URL/selectedId --------------------------------
+  React.useEffect(() => {
+    if (selectedId) {
+      setShowConversationsMobile(false)
+    }
+  }, [selectedId])
+
   // Reset transient composer state (attachments / template selection) on conversation switch.
   React.useEffect(() => {
     setAttachPreview([])
