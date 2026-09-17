@@ -24,7 +24,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const showOfflineBanner = offlineReady && !showUpdateBanner
   const showSecondarySidebar =
     location.pathname.startsWith("/orders") ||
-    location.pathname.startsWith("/delivery")
+    location.pathname.startsWith("/delivery") ||
+    location.pathname.startsWith("/chat")
   const sidebarWidth = showSecondarySidebar ? "337px" : undefined
 
   const pageInfo: { title: string; subtitle: string | null } = (() => {
@@ -48,6 +49,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
       return {
         title: "Delivery",
         subtitle: "Track and update deliveries and driver assignments.",
+      }
+    }
+    if (location.pathname.startsWith("/chat")) {
+      return {
+        title: "Chat",
+        subtitle: "WhatsApp conversations with customers.",
       }
     }
     if (location.pathname === "/") {
