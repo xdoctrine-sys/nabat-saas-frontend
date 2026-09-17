@@ -329,7 +329,7 @@ export function mapConversationRawToUi(
             .split(" ")
             .filter(Boolean)
             .slice(0, 2)
-            .map((s) => s[0]?.toUpperCase ?? "")
+            .map((s) => s[0]?.toUpperCase() ?? "?")
             .join("") || "??",
     customerAvatarTone: pickRaw(any, "customer_avatar_tone", "customerAvatarTone", null) as
       | string
@@ -386,9 +386,11 @@ export function mapMessageRawToUi(
     msgType === "document" ||
     msgType === "audio" ||
     msgType === "video" ||
-    msgType === "template" ||
+    msgType.startsWith("template") ||
     msgType === "system"
-      ? msgType
+      ? msgType.startsWith("template")
+        ? "template"
+        : msgType
       : "text"
   const rawMedia = pickRaw(any, "media", "mediaUrl", null)
   const mediaIsObj = rawMedia && typeof rawMedia === "object"
