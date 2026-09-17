@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom"
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom"
 import { AuthProvider } from "@/hooks/AuthContext"
 import { GuestRoute, ProtectedRoute } from "@/routes/RouteGuards"
 import { LoginPage } from "@/pages/LoginPage"
@@ -8,8 +8,8 @@ import { OrdersPage } from "@/pages/OrdersPage"
 import { PreparationPage } from "@/pages/PreparationPage"
 import { DeliveryPage } from "@/pages/DeliveryPage"
 import { SettingsPage } from "@/pages/SettingsPage"
+import { ChatPage } from "@/pages/ChatPage"
 import { OrdersWorkspaceProvider } from "@/contexts/orders-workspace"
-
 function App() {
   return (
     <BrowserRouter>
@@ -80,6 +80,38 @@ function App() {
             }
           />
           <Route
+            path="/delivery/:deliveryId"
+            element={
+              <ProtectedRoute>
+                <OrdersWorkspaceProvider>
+                  <AppLayout>
+                    <DeliveryPageWithParam />
+                  </AppLayout>
+                </OrdersWorkspaceProvider>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/chat"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <ChatPage />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/chat/:conversationId"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <ChatPageWithRouteParam />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/settings"
             element={
               <ProtectedRoute>
@@ -100,3 +132,13 @@ function App() {
 }
 
 export default App
+
+function ChatPageWithRouteParam() {
+  const { conversationId } = useParams<{ conversationId?: string }>()
+  return <ChatPage focusConversationId={conversationId ?? null} />
+}
+
+function DeliveryPageWithParam() {
+  const { deliveryId } = useParams<{ deliveryId?: string }>()
+  return <DeliveryPage focusDeliveryId={deliveryId ?? null} />
+}
