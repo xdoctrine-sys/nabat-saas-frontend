@@ -1158,7 +1158,7 @@ export async function markConversationRead(
   try {
     const raw = await apiFetch<unknown>(
       `/saas/chat/conversations/${encodeURIComponent(conversationId)}/read/`,
-      { method: "POST", body: JSON.stringify(payload ?? {}), ...opts }
+      { method: "POST", body: payload ?? {}, ...opts }
     )
     return buildMutationResult(true, raw, null)
   } catch (err) {
