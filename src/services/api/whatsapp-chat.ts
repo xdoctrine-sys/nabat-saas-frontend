@@ -283,46 +283,93 @@ function parseDate(raw: string | Date | null | undefined): Date {
   return Number.isFinite(t) ? new Date(t) : new Date()
 }
 
+function pickRaw<T = unknown>(o: Record<string, unknown>, a: string, b?: string, fallback?: T): unknown {
+  if (o && a in o) return o[a] as T
+  if (o && b && b in o) return o[b] as T
+  return (fallback ?? undefined) as unknown as T
+}
+
 export function mapConversationRawToUi(
   raw: ApiWhatsAppConversationRaw | null | undefined
 ): WhatsAppConversation | null {
   if (!raw) return null
+  const any = raw as unknown as Record<string, unknown>
+  const customerName = String(
+    pickRaw(any, "customer_name", "customerName", pickRaw(any, "profileName", null, "")) ?? ""
+  )
+  const customerPhone = String(
+    pickRaw(any, "customer_phone", "customerPhone", pickRaw(any, "phone", null, "")) ?? ""
+  )
+  const customerInitialsRaw = pickRaw(any, "customer_initials", "customerInitials", null)
+  const rawAssignedUser = pickRaw(any, "assigned_user", "assignedUser", null)
+  const assignedUserIsObject =
+    rawAssignedUser && typeof rawAssignedUser === "object"
+  const assignedUserId = assignedUserIsObject
+    ? String(pickRaw(rawAssignedUser as Record<string, unknown>, "id", "pk", null) ?? "")
+    : String(pickRaw(any, "assigned_user_id", "assignedUserId", null) ?? "")
+  const assignedUserName = assignedUserIsObject
+    ? String(
+        pickRaw(
+          rawAssignedUser as Record<string, unknown>,
+          "name",
+          "full_name",
+          pickRaw(rawAssignedUser as Record<string, unknown>, "username", null, "")
+        ) ?? ""
+      ).trim()
+    : String(pickRaw(any, "assigned_user_name", "assignedUserName", null) ?? "").trim()
   return {
-    id: String(raw.id ?? ""),
-    customerId: String(raw.customer_id ?? ""),
-    customerName: String(raw.customer_name ?? ""),
-    customerPhone: String(raw.customer_phone ?? ""),
+    id: String(pickRaw(any, "id", null, "") ?? ""),
+    customerId: String(pickRaw(any, "customer_id", "customerId", "") ?? ""),
+    customerName,
+    customerPhone,
     customerInitials:
-      raw.customer_initials && String(raw.customer_initials).length
-        ? String(raw.customer_initials)
-        : String(raw.customer_name ?? "??")
+      customerInitialsRaw != null && String(customerInitialsRaw).length
+        ? String(customerInitialsRaw)
+        : customerName
             .split(" ")
             .filter(Boolean)
             .slice(0, 2)
-            .map((s) => s[0]?.toUpperCase() ?? "?")
+            .map((s) => s[0]?.toUpperCase ?? "")
             .join("") || "??",
-    customerAvatarTone: raw.customer_avatar_tone ?? null,
+    customerAvatarTone: pickRaw(any, "customer_avatar_tone", "customerAvatarTone", null) as
+      | string
+      | null,
 
-    linkedOrderId: raw.linked_order_id ?? null,
-    linkedOrderNumber: raw.linked_order_number ?? null,
-    linkedDeliveryId: raw.linked_delivery_id ?? null,
-    linkedDeliveryStatus: raw.linked_delivery_status ?? null,
+    linkedOrderId: pickRaw(any, "linked_order_id", "linkedOrderId", null) as string | number | null,
+    linkedOrderNumber: pickRaw(any, "linked_order_number", "linkedOrderNumber", null) as
+      | string
+      | number
+      | null,
+    linkedDeliveryId: pickRaw(any, "linked_delivery_id", "linkedDeliveryId", null) as
+      | string
+      | number
+      | null,
+    linkedDeliveryStatus: pickRaw(any, "linked_delivery_status", "linkedDeliveryStatus", null) as
+      | string
+      | null,
 
-    assignedUserId: raw.assigned_user_id != null ? String(raw.assigned_user_id) : null,
+    assignedUserId: assignedUserId.length ? String(assignedUserId) : null,
 
-    assignedUserName:
-      raw.assigned_user_name != null && String(raw.assigned_user_name).trim().length
-        ? String(raw.assigned_user_name).trim()
-        : null,
+    assignedUserName: assignedUserName.length ? String(assignedUserName) : null,
 
-    unreadCount: Number(raw.unread_count ?? 0) || 0,
+    unreadCount: Number(pickRaw(any, "unread_count", "unreadCount", 0) ?? 0) || 0,
 
-    lastMessageAt: parseDate(raw.last_message_at ?? null),
-    lastCustomerMessageAt: parseDate(raw.last_customer_message_at ?? null),
-    replyWindowExpiresAt: parseDate(raw.reply_window_expires_at ?? null),
+    lastMessageAt: parseDate(
+      pickRaw(any, "last_message_at", "lastMessageAt", null) ?? null
+    ),
+    lastCustomerMessageAt: parseDate(
+      pickRaw(any, "last_customer_message_at", "lastCustomerMessageAt", null) ?? null
+    ),
+    replyWindowExpiresAt: parseDate(
+      pickRaw(any, "reply_window_expires_at", "replyWindowExpiresAt", null) ?? null
+    ),
 
-    status: normalizeConversationStatus(raw.status),
-    internalClosedAt: raw.internal_closed_at ? parseDate(raw.internal_closed_at) : null,
+    status: normalizeConversationStatus(
+      pickRaw(any, "status", null, "ACTIVE") as string | null
+    ),
+    internalClosedAt: pickRaw(any, "internal_closed_at", "internalClosedAt", null)
+      ? parseDate(pickRaw(any, "internal_closed_at", "internalClosedAt", null) ?? null)
+      : null,
 
     messages: [],
   }
@@ -332,61 +379,97 @@ export function mapMessageRawToUi(
   raw: ApiWhatsAppMessageRaw | null | undefined
 ): WhatsAppMessage | null {
   if (!raw) return null
-  const typeSafe =
-    raw.message_type === "image" ||
-    raw.message_type === "document" ||
-    raw.message_type === "audio" ||
-    raw.message_type === "video" ||
-    raw.message_type === "template" ||
-    raw.message_type === "system"
-      ? raw.message_type
+  const any = raw as unknown as Record<string, unknown>
+  const msgType = String(pickRaw(any, "message_type", "messageType", "text") ?? "text").toLowerCase()
+  const typeSafe: WhatsAppMessage["type"] =
+    msgType === "image" ||
+    msgType === "document" ||
+    msgType === "audio" ||
+    msgType === "video" ||
+    msgType === "template" ||
+    msgType === "system"
+      ? msgType
       : "text"
+  const rawMedia = pickRaw(any, "media", "mediaUrl", null)
+  const mediaIsObj = rawMedia && typeof rawMedia === "object"
+  const mediaAny = (mediaIsObj ? rawMedia : {}) as Record<string, unknown>
   const media: WhatsAppConversationMedia | null =
-    raw.media && (raw.media.url || raw.media.filename || raw.media.caption)
+    mediaIsObj &&
+    (mediaAny.url || mediaAny.filename || mediaAny.caption || mediaAny.mediaUrl)
       ? {
-          url: raw.media.url ?? undefined,
-          type: raw.media.type ?? undefined,
-          caption: raw.media.caption ?? undefined,
-          filename: raw.media.filename ?? undefined,
-          sizeBytes: raw.media.size_bytes ?? undefined,
+          url: (mediaAny.url ?? mediaAny.mediaUrl ?? undefined) as string | undefined,
+          type: (mediaAny.type ?? undefined) as string | undefined,
+          caption: (mediaAny.caption ?? undefined) as string | undefined,
+          filename: (mediaAny.filename ?? undefined) as string | undefined,
+          sizeBytes: (pickRaw(mediaAny, "size_bytes", "sizeBytes", undefined) ??
+            undefined) as number | undefined,
         }
       : null
+  const direction = String(pickRaw(any, "direction", null, "incoming") ?? "incoming")
+    .toLowerCase()
+    .includes("out")
+    ? "outgoing"
+    : "incoming"
+  const status = String(pickRaw(any, "status", null, "sent") ?? "sent").toLowerCase()
+  const safeStatus: WhatsAppMessage["status"] =
+    status === "sending" ||
+    status === "sent" ||
+    status === "delivered" ||
+    status === "read" ||
+    status === "failed"
+      ? status
+      : "sent"
+  const rawSender = pickRaw(any, "sender", null, null)
+  const senderIsObj = rawSender && typeof rawSender === "object"
+  const senderAny = senderIsObj ? (rawSender as Record<string, unknown>) : null
+  const sender: WhatsAppMessage["sender"] = senderIsObj
+    ? {
+        type: String(pickRaw(senderAny!, "type", null, "staff") ?? "staff") as
+          | "staff"
+          | "customer"
+          | "system",
+        id: pickRaw(senderAny!, "id", "pk", null) ? String(pickRaw(senderAny!, "id", "pk", null)) : null,
+        name: pickRaw(senderAny!, "name", "full_name", null)
+          ? String(pickRaw(senderAny!, "name", "full_name", null))
+          : null,
+        initials: pickRaw(senderAny!, "initials", null, null)
+          ? String(pickRaw(senderAny!, "initials", null, null))
+          : null,
+      }
+    : null
   return {
-    id: String(raw.id ?? ""),
-    conversationId: String(raw.conversation_id ?? ""),
-    providerMessageId: raw.provider_message_id ?? null,
+    id: String(pickRaw(any, "id", null, "") ?? ""),
+    conversationId: String(pickRaw(any, "conversation_id", "conversationId", "") ?? ""),
+    providerMessageId: (pickRaw(any, "provider_message_id", "providerMessageId", null) as
+      | string
+      | null) ?? null,
 
-    direction: raw.direction === "outgoing" ? "outgoing" : "incoming",
+    direction,
     type: typeSafe,
 
-    text: raw.text ?? null,
+    text: (pickRaw(any, "text", "body", null) as string | null) ?? null,
     media,
-    template: raw.template ?? null,
+    template: (pickRaw(any, "template", null, null) as WhatsAppMessage["template"]) ?? null,
 
-    status:
-      raw.status === "sending" ||
-      raw.status === "sent" ||
-      raw.status === "delivered" ||
-      raw.status === "read" ||
-      raw.status === "failed"
-        ? raw.status
-        : "sent",
+    status: safeStatus,
 
-    sender: raw.sender
-      ? {
-          type: raw.sender.type,
-          id: raw.sender.id ?? null,
-          name: raw.sender.name ?? null,
-          initials: raw.sender.initials ?? null,
-        }
+    sender,
+
+    createdAt: parseDate(pickRaw(any, "created_at", "createdAt", null) ?? null),
+    sentAt: pickRaw(any, "sent_at", "sentAt", null)
+      ? parseDate(pickRaw(any, "sent_at", "sentAt", null) ?? null)
       : null,
-
-    createdAt: parseDate(raw.created_at),
-    sentAt: raw.sent_at ? parseDate(raw.sent_at) : null,
-    deliveredAt: raw.delivered_at ? parseDate(raw.delivered_at) : null,
-    readAt: raw.read_at ? parseDate(raw.read_at) : null,
-    failedAt: raw.failed_at ? parseDate(raw.failed_at) : null,
-    failureReason: raw.failure_reason ?? null,
+    deliveredAt: pickRaw(any, "delivered_at", "deliveredAt", null)
+      ? parseDate(pickRaw(any, "delivered_at", "deliveredAt", null) ?? null)
+      : null,
+    readAt: pickRaw(any, "read_at", "readAt", null)
+      ? parseDate(pickRaw(any, "read_at", "readAt", null) ?? null)
+      : null,
+    failedAt: pickRaw(any, "failed_at", "failedAt", null)
+      ? parseDate(pickRaw(any, "failed_at", "failedAt", null) ?? null)
+      : null,
+    failureReason: (pickRaw(any, "failure_reason", "failureReason", null) as string | null) ??
+      null,
   }
 }
 
@@ -453,11 +536,20 @@ function safeConversationList(
 ): WhatsAppConversation[] {
   if (Array.isArray(data)) {
     const list = data
-      .map((r) =>
-        r && typeof r === "object" && "id" in r && "customer_name" in r
+      .map((r) => {
+        if (!r || typeof r !== "object") return null
+        const hasId = "id" in r
+        const hasCustomerField =
+          "customer_name" in r ||
+          "customerName" in r ||
+          "profileName" in r ||
+          "customer_phone" in r ||
+          "customerPhone" in r ||
+          "phone" in r
+        return hasId && hasCustomerField
           ? mapConversationRawToUi(r as ApiWhatsAppConversationRaw)
           : null
-      )
+      })
       .filter((x): x is WhatsAppConversation => !!x)
     return list
   }
