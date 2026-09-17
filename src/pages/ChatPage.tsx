@@ -641,6 +641,72 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
   // Backwards-compat alias for existing template-handler references (read-only banner for templates/uploads still.
   const READ_ONLY_BANNER = TEMPLATE_WRITE_BANNER
 
+  const handleSendTemplateNow = React.useCallback(
+    async (template: WhatsAppApprovedTemplate) => {
+      if (READ_ONLY_BANNER) {
+        toast({
+          title: READ_ONLY_BANNER.title,
+          description: READ_ONLY_BANNER.description,
+          variant: "destructive",
+          duration: 4500,
+        })
+        return
+      }
+      const currentConv = conversations.find((c) => c.id === selectedId) ?? null
+      if (!currentConv) return
+      setSending(true)
+      try {
+        const vars = templateVariablesRef.current ?? []
+        function renderTemplate(body: string, vs: string[]): string {
+          let idx = 0
+          return body.replace(/\{\{\d+\}\}/g, () => {
+            const v = vs[idx] ?? `{{${idx + 1}}}`
+            idx++
+            return v
+          })
+        }
+        const rendered = renderTemplate(template.previewBody, vars)
+        const res = await sendTemplateMessage(currentConv.id, {
+          template_id: template.id,
+          template_name: template.name,
+          language: template.language,
+        })
+        if (!res.success) {
+          toast({
+            title: "Couldn't send template",
+            description: res.error ?? "Unknown error.",
+            variant: "destructive",
+            duration: 6000,
+          })
+          return
+        }
+        const out = res.message ?? {
+          id: `demo-tpl-local-${Date.now()}`,
+          conversationId: currentConv.id,
+          direction: "outgoing" as const,
+          type: "template" as const,
+          text: rendered,
+          template: { id: template.id, name: template.name, language: template.language },
+          status: "sent" as const,
+          sender: { type: "staff" as const, id: me.id, name: "Nabat System", initials: me.initials },
+          createdAt: new Date(),
+        }
+        pushMessagesToConv(currentConv.id, [out])
+        setTemplateLockedPreview(null)
+        setTemplateVariables([])
+        setTemplateDialogOpen(false)
+        toast({
+          title: "Template sent",
+          description: template.name,
+          duration: 3000,
+        })
+      } finally {
+        setSending(false)
+      }
+    },
+    [READ_ONLY_BANNER, conversations, me.id, me.initials, me.name, selectedId, toast]
+  )
+
   const handleSendText = React.useCallback(
     async (text: string, attach: WhatsAppConversationMedia[] = []): Promise<boolean> => {
       if (sendInFlightRef.current === true) {
@@ -773,7 +839,6 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
           const definitiveBackendDefined = res.httpStatus != null && res.errorCode != null
           const isNetworkUnknownTransport = res.httpStatus === null || res.httpStatus === undefined
           if (isNetworkUnknownTransport && !definitiveBackendDefined) {
-            // keep intent unknown for possible retry-same-draft UUID reuse
           }
           if (res.conversation) {
             upsertConversationFromMutation(res.conversation)
@@ -862,73 +927,6 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       upsertConversationFromMutation,
       handleSendTemplateNow,
     ]
-  )
-
-  const handleSendTemplateNow = React.useCallback(
-    async (template: WhatsAppApprovedTemplate) => {
-      if (READ_ONLY_BANNER) {
-        toast({
-          title: READ_ONLY_BANNER.title,
-          description: READ_ONLY_BANNER.description,
-          variant: "destructive",
-          duration: 4500,
-        })
-        return
-      }
-      const currentConv = conversations.find((c) => c.id === selectedId) ?? null
-      if (!currentConv) return
-      setSending(true)
-      try {
-        const vars = templateVariablesRef.current ?? []
-        // Render template body with variables, fallback to {{N}} placeholders if not provided.
-        function renderTemplate(body: string, vs: string[]): string {
-          let idx = 0
-          return body.replace(/\{\{\d+\}\}/g, () => {
-            const v = vs[idx] ?? `{{${idx + 1}}}`
-            idx++
-            return v
-          })
-        }
-        const rendered = renderTemplate(template.previewBody, vars)
-        const res = await sendTemplateMessage(currentConv.id, {
-          template_id: template.id,
-          template_name: template.name,
-          language: template.language,
-        })
-        if (!res.success) {
-          toast({
-            title: "Couldn't send template",
-            description: res.error ?? "Unknown error.",
-            variant: "destructive",
-            duration: 6000,
-          })
-          return
-        }
-        const out = res.message ?? {
-          id: `demo-tpl-local-${Date.now()}`,
-          conversationId: currentConv.id,
-          direction: "outgoing" as const,
-          type: "template" as const,
-          text: rendered,
-          template: { id: template.id, name: template.name, language: template.language },
-          status: "sent" as const,
-          sender: { type: "staff" as const, id: me.id, name: "Nabat System", initials: me.initials },
-          createdAt: new Date(),
-        }
-        pushMessagesToConv(currentConv.id, [out])
-        setTemplateLockedPreview(null)
-        setTemplateVariables([])
-        setTemplateDialogOpen(false)
-        toast({
-          title: "Template sent",
-          description: template.name,
-          duration: 3000,
-        })
-      } finally {
-        setSending(false)
-      }
-    },
-    [READ_ONLY_BANNER, conversations, me.id, me.initials, me.name, selectedId, toast]
   )
 
   // Keep live ref for handleSendTemplateNow to avoid staleness of templateVariables inside callbacks.
