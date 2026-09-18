@@ -1000,11 +1000,11 @@ export async function sendTextMessage(
       httpStatus: 201,
     }
   }
-  const body = JSON.stringify({
+  const body = {
     text: payload.text,
     clientRequestId: payload.clientRequestId,
     previewUrl: payload.previewUrl ?? true,
-  })
+  }
   try {
     const rawWrapped = await apiFetch<ApiWhatsAppSendTextResponseRaw>(
       `/saas/chat/conversations/${encodeURIComponent(conversationId)}/messages/`,
@@ -1330,7 +1330,7 @@ export async function assignConversation(
   try {
     const raw = await apiFetch<unknown>(
       `/saas/chat/conversations/${encodeURIComponent(conversationId)}/assign/`,
-      { method: "POST", body: JSON.stringify({ user_id: uid }), ...opts }
+      { method: "POST", body: { user_id: uid }, ...opts }
     )
     return buildMutationResult(true, raw, null)
   } catch (err) {
