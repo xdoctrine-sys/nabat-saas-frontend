@@ -28,10 +28,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { RecentOrdersSidebar } from "@/components/orders/recent-orders"
 import { DeliveriesSidebar } from "@/components/delivery/deliveries-sidebar"
 import { ConversationsSidebar as ChatConversationsSidebar } from "@/components/chat/conversations-sidebar"
-import {
-  fetchChatConversations,
-} from "@/services/api/whatsapp-chat"
-import type { WhatsAppConversation } from "@/data/demo-whatsapp-chat"
+import { ChatConversationsContext, useChatConversations } from "@/contexts/chat-conversations"
 
 export interface NavItem {
   title: string
@@ -59,7 +56,6 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
   const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
-  const [conversationsState, setConversationsState] = React.useState<WhatsAppConversation[]>([])
 
   const chatSelectedId = React.useMemo<string | null>(() => {
     const m = location.pathname.match(/^\/chat\/([^?#/]+)/)
@@ -71,23 +67,8 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
     }
   }, [location.pathname])
 
-  React.useEffect(() => {
-    let cancelled = false
-    let timer: number | null = null
-    const load = async () => {
-      try {
-        const res = await fetchChatConversations()
-        if (cancelled) return
-        setConversationsState(res.conversations)
-      } catch {
-        if (!cancelled) setConversationsState([])
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const chatCtx = React.useContext(ChatConversationsContext)
+  const chatNavTotalUnread = chatCtx ? chatCtx.totalUnread : 0
 
   const handleClick = (item: NavItem) => {
     if (item.disabled) return
@@ -96,13 +77,6 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
       setOpen(false)
     }
   }
-
-  const chatTotalUnread = React.useMemo(() => {
-    return conversationsState.reduce(
-      (acc, c) => acc + Math.max(0, Number.isFinite(c.unreadCount) ? (c.unreadCount as number) : 0),
-      0
-    )
-  }, [conversationsState])
 
   return (
     <Sidebar
@@ -137,7 +111,7 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
               <SidebarMenu>
                 {navItems.map((item) => {
                   const isChat = item.url === "/chat"
-                  const badge = isChat && chatTotalUnread > 0 ? chatTotalUnread : null
+                  const badge = isChat && chatNavTotalUnread > 0 ? chatNavTotalUnread : null
                   return (
                     <SidebarMenuItem key={item.title}>
                       <SidebarMenuButton
@@ -183,24 +157,7 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
             : "!w-auto")
         }>
           {location.pathname.startsWith("/chat") ? (
-            <ChatConversationsSidebar
-              conversations={conversationsState}
-              loading={false}
-              error={null}
-              selectedId={chatSelectedId}
-              onSelect={(id) => navigate(`/chat/${encodeURIComponent(id)}`)}
-              onRetry={() => {
-                void (async () => {
-                  try {
-                    const res = await fetchChatConversations()
-                    setConversationsState(res.conversations)
-                  } catch {
-                    void 0
-                  }
-                })()
-              }}
-              totalUnread={chatTotalUnread}
-            />
+            <AppSidebarChatConversations selectedId={chatSelectedId} />
           ) : location.pathname.startsWith("/delivery") ? (
             <DeliveriesSidebar />
           ) : (
@@ -211,3 +168,21 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
     </Sidebar>
   )
 }
+
+function AppSidebarChatConversations({ selectedId }: { selectedId: string | null }) {
+  const navigate = useNavigate()
+  const { conversations, loading, error, refreshConversations, totalUnread } = useChatConversations()
+  return (
+    <ChatConversationsSidebar
+      conversations={conversations}
+      loading={loading}
+      error={error}
+      selectedId={selectedId}
+      onSelect={(id) => navigate(`/chat/${encodeURIComponent(id)}`)}
+      onRetry={() => void refreshConversations()}
+      totalUnread={totalUnread}
+    />
+  )
+}
+
+

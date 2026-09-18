@@ -10,6 +10,7 @@ import { DeliveryPage } from "@/pages/DeliveryPage"
 import { SettingsPage } from "@/pages/SettingsPage"
 import { ChatPage } from "@/pages/ChatPage"
 import { OrdersWorkspaceProvider } from "@/contexts/orders-workspace"
+import { ChatConversationsProvider } from "@/contexts/chat-conversations"
 function App() {
   return (
     <BrowserRouter>
@@ -83,9 +84,11 @@ function App() {
             path="/chat/:conversationId?"
             element={
               <ProtectedRoute>
-                <AppLayout>
-                  <ChatPageWithRouteParam />
-                </AppLayout>
+                <ChatConversationsProvider>
+                  <AppLayout>
+                    <ChatPageWithRouteParam />
+                  </AppLayout>
+                </ChatConversationsProvider>
               </ProtectedRoute>
             }
           />

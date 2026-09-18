@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/hooks/AuthContext"
 import {
-  fetchChatConversations,
   fetchConversationById,
   fetchConversationMessages,
   sendTextMessage,
@@ -32,6 +31,9 @@ import {
   type ChatAssignableUser,
 } from "@/services/api/whatsapp-chat"
 import { USE_BACKEND_API } from "@/services/api/client"
+import {
+  useChatConversations,
+} from "@/contexts/chat-conversations"
 import type {
   WhatsAppApprovedTemplate,
   WhatsAppConversation,
@@ -95,16 +97,34 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     )
   }, [auth.backendUser])
 
-  // --- Core state -----------------------------------------------------------
-  const [loading, setLoading] = React.useState<boolean>(true)
-  const [error, setError] = React.useState<string | null>(null)
-  const [conversations, setConversations] = React.useState<WhatsAppConversation[]>([])
+  // --- Core list state (shared via context) ----------------------------------
+  const {
+    conversations,
+    loading: listLoading,
+    error: listError,
+    refreshConversations,
+    upsertConversation: sharedUpsertConversation,
+    updateConversationById: sharedUpdateConversationById,
+    removeConversationById: sharedRemoveConversationById,
+    totalUnread,
+  } = useChatConversations()
+
+  // --- Local state (never shared) -------------------------------------------
+  const [detailOrMessagesError, setDetailOrMessagesError] = React.useState<string | null>(null)
   const [selectedId, setSelectedId] = React.useState<string | null>(
     focusConversationId ?? null
   )
   const [messagesMap, setMessagesMap] = React.useState<Record<string, WhatsAppMessage[]>>({})
   const [messagesLoading, setMessagesLoading] = React.useState<boolean>(false)
   const [truncatedMessageIds, setTruncatedMessageIds] = React.useState<Record<string, boolean>>({})
+
+  // Combined loading/error for current legacy UI surface (main-area loader & inbox error screen).
+  // Loading: only show if list is still loading AND there are no conversations (avoid blank flash on refresh with existing data).
+  const loading = listLoading && conversations.length === 0
+  // Error for empty-inbox screen: combine list error + detail/messages error when conversations list is empty.
+  const error: string | null = conversations.length === 0
+    ? (listError ?? detailOrMessagesError)
+    : detailOrMessagesError
 
   const [showConversationsMobile, setShowConversationsMobile] =
     React.useState<boolean>(true)
@@ -143,11 +163,6 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
   const [assignableCount, setAssignableCount] = React.useState<number>(0)
   const [assignableLoading, setAssignableLoading] = React.useState<boolean>(false)
 
-  // --- Derived --------------------------------------------------------------
-  const totalUnread = React.useMemo(() => {
-    return conversations.reduce((acc, c) => acc + Math.max(0, c.unreadCount || 0), 0)
-  }, [conversations])
-
   const selectedConversation = React.useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId]
@@ -165,61 +180,10 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     return chronologicalSort(base)
   }, [messagesMap, selectedId])
 
-  // --- STEP 4B: Upsert a conversation (sidebar + selected cache) ------------
-  // Rule #4 + #19: After a mutation, treat API response as source of truth.
-  // Also: only update if conversationId still matches (guard stale responses).
-  const upsertConversationFromMutation = React.useCallback(
-    (updated: WhatsAppConversation) => {
-      setConversations((prev) => {
-        const existsIdx = prev.findIndex((c) => c.id === updated.id)
-        const seedMessages =
-          Array.isArray(updated.messages) && updated.messages.length > 0
-            ? updated.messages.slice()
-            : existsIdx >= 0
-              ? prev[existsIdx].messages.slice()
-              : []
-        const full: WhatsAppConversation = {
-          ...updated,
-          messages: seedMessages,
-        }
-        if (existsIdx === -1) {
-          // Prepend and keep most recent first by lastMessageAt
-          const next = [full, ...prev]
-          next.sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime())
-          return next
-        }
-        const next = prev.slice()
-        next[existsIdx] = { ...next[existsIdx], ...full }
-        next.sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime())
-        return next
-      })
-    },
-    []
-  )
+  // --- Legacy alias for readability (mutation result → shared state) --------
+  const upsertConversationFromMutation = sharedUpsertConversation
 
-  // --- Helpers --------------------------------------------------------------
-  function convUpdate(id: string, updater: (draft: WhatsAppConversation) => void) {
-    setConversations((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c
-        const clone: WhatsAppConversation = {
-          ...c,
-          messages: c.messages.slice(),
-        }
-        updater(clone)
-        return clone
-      })
-    )
-  }
-
-  function sortConversationsAfterUpdate() {
-    setConversations((prev) =>
-      prev
-        .slice()
-        .sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime())
-    )
-  }
-
+  // --- Helpers (messages only; list updates go to shared context) ------------
   function pushMessagesToConv(id: string, newMessages: WhatsAppMessage[]) {
     if (!newMessages.length) return
     setMessagesMap((prev) => {
@@ -227,7 +191,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       const next = [...base, ...newMessages]
       return { ...prev, [id]: next }
     })
-    convUpdate(id, (draft) => {
+    sharedUpdateConversationById(id, (draft) => {
       draft.messages = Array.isArray(draft.messages)
         ? [...draft.messages, ...newMessages]
         : newMessages.slice()
@@ -254,8 +218,8 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
           ).length
         }
       }
+      return draft
     })
-    sortConversationsAfterUpdate()
   }
 
   function upsertMessagesToConv(id: string, upserts: WhatsAppMessage[]) {
@@ -272,7 +236,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       const merged = chronologicalSort(Array.from(byId.values()))
       return { ...prev, [id]: merged }
     })
-    convUpdate(id, (draft) => {
+    sharedUpdateConversationById(id, (draft) => {
       const existing: WhatsAppMessage[] = Array.isArray(draft.messages) ? draft.messages.slice() : []
       const byId = new Map<string, WhatsAppMessage>()
       for (const m of existing) byId.set(m.id, m)
@@ -292,14 +256,8 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
             ? new Date(last.createdAt)
             : draft.lastMessageAt
       }
-      if (latestOutgoing && latestOutgoing.text && latestOutgoing.status !== "failed") {
-        const s = String(latestOutgoing.text).slice(0, 140)
-        if (s && !("lastPreviewText" in draft || true)) {
-          // no-op preview-text placeholder if future schema adds it; today we skip.
-        }
-      }
+      return draft
     })
-    sortConversationsAfterUpdate()
   }
 
   function notifyIncomingDemo(conv: WhatsAppConversation, message: WhatsAppMessage) {
@@ -351,39 +309,13 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     }
   }
 
-  // --- Initial load ---------------------------------------------------------
-  const loadTickRef = React.useRef<number>(0)
+  // --- Retry/refresh (calls shared provider) --------------------------------
   const load = React.useCallback(async () => {
-    const myTick = ++loadTickRef.current
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await fetchChatConversations()
-      if (myTick !== loadTickRef.current) return
-      // SUB-XB rule: API mode — error field filled means NO demo fallback replacement.
-      if (res.error && USE_BACKEND_API) {
-        setError(res.error.message || "Unable to load conversations.")
-      } else {
-        setError(null)
-      }
-      setConversations(Array.isArray(res.conversations) ? res.conversations : [])
-      if (focusConversationId && !selectedId) {
-        setSelectedId(focusConversationId)
-      }
-    } catch (err) {
-      if (myTick !== loadTickRef.current) return
-      const msg =
-        err instanceof Error && err.message ? err.message : "Unable to load conversations."
-      setError(msg)
-    } finally {
-      if (myTick === loadTickRef.current) setLoading(false)
+    await refreshConversations()
+    if (focusConversationId && !selectedId) {
+      setSelectedId(focusConversationId)
     }
-  }, [selectedId, focusConversationId])
-
-  React.useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [focusConversationId, selectedId, refreshConversations])
 
   // --- Load conversation detail + messages for selectedId ------------------
   // AbortController used to cancel stale requests when switching conversation quickly.
@@ -394,6 +326,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     convDetailAbortRef.current = controller
     let cancelled = false
     setMessagesLoading(true)
+    setDetailOrMessagesError(null)
     ;(async () => {
       // 1) Fetch conversation detail (API mode ONLY; demo uses list data for speed).
       if (USE_BACKEND_API) {
@@ -402,23 +335,9 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         })
         if (cancelled || controller.signal.aborted) return
         if (detail.conversation) {
-          // Upsert into conversations list (backend ID is authoritative).
-          setConversations((prev) => {
-            const existsIdx = prev.findIndex((c) => c.id === selectedId)
-            const full: WhatsAppConversation = {
-              ...detail.conversation,
-              messages:
-                detail.conversation.messages && Array.isArray(detail.conversation.messages)
-                  ? detail.conversation.messages
-                  : [],
-            }
-            if (existsIdx === -1) return [full, ...prev]
-            const next = prev.slice()
-            next[existsIdx] = { ...next[existsIdx], ...full }
-            return next
-          })
+          sharedUpsertConversation(detail.conversation)
         } else if (detail.error) {
-          setError(detail.error.message || "Unable to load conversation.")
+          setDetailOrMessagesError(detail.error.message || "Unable to load conversation.")
         }
       }
       // 2) Fetch messages (by backend conversation ID — same string).
@@ -428,22 +347,22 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       if (cancelled || controller.signal.aborted) return
       const messages = Array.isArray(msgRes.messages) ? msgRes.messages : []
       if (messages.length === 0 && msgRes.error && !msgRes.truncated && USE_BACKEND_API) {
-        setError(msgRes.error.message || "Unable to load messages.")
+        setDetailOrMessagesError(msgRes.error.message || "Unable to load messages.")
       }
       setMessagesMap((prev) => ({ ...prev, [selectedId]: messages }))
       setTruncatedMessageIds((prev) => ({ ...prev, [selectedId]: msgRes.truncated === true }))
       setMessagesLoading(false)
       // Seed conversation.messages cache too (for row preview).
-      setConversations((prev) =>
-        prev.map((c) => (c.id === selectedId ? { ...c, messages } : c))
-      )
+      sharedUpdateConversationById(selectedId, (draft) => {
+        return { ...draft, messages: messages.slice() }
+      })
       // STEP 4B: Mark-read triggered from SEPARATE primitive-dependent useEffect.
       // In demo mode we still do optimistic here for UX speed.
       if (!USE_BACKEND_API) {
         void markConversationRead(selectedId)
-        setConversations((prev) =>
-          prev.map((c) => (c.id === selectedId ? { ...c, unreadCount: 0 } : c))
-        )
+        sharedUpdateConversationById(selectedId, (draft) => {
+          return { ...draft, unreadCount: 0 }
+        })
       }
     })()
     return () => {
@@ -567,8 +486,6 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       createdAt: now,
     }
     pushMessagesToConv(target.id, [incoming])
-    // Refresh selected to bubble state.
-    setConversations((prev) => prev.slice())
     const refreshed = conversations.find((c) => c.id === target.id) ?? target
     if (refreshed.id !== selectedId) {
       notifyIncomingDemo(refreshed, incoming)
@@ -593,9 +510,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       // API mode: useEffect on [selectedId, selectedUnreadCount, USE_BACKEND_API]
       // triggers real POST /read/ with proper error handling + response → update, not guesswork.
       if (!USE_BACKEND_API) {
-        setConversations((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, unreadCount: 0 } : c))
-        )
+        sharedUpdateConversationById(id, (draft) => ({ ...draft, unreadCount: 0 }))
         void markConversationRead(id)
       }
       try {
@@ -1015,7 +930,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
       } else if (!res.success) {
         if (res.statusCode === 404) {
           // conversation no longer exists — remove from list
-          setConversations((prev) => prev.filter((c) => c.id !== targetId))
+          sharedRemoveConversationById(targetId)
           if (selectedId === targetId) setSelectedId(null)
         }
         if (res.error) toast({ title: "Couldn't mark read", description: res.error, variant: "destructive" })
@@ -1056,7 +971,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
             }
           }
         } else if (res.statusCode === 404) {
-          setConversations((prev) => prev.filter((c) => c.id !== targetId))
+          sharedRemoveConversationById(targetId)
           if (selectedId === targetId) setSelectedId(null)
         } else {
           toast({
@@ -1091,7 +1006,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         toast({ title: "Conversation unassigned", description: "Staff can pick this up from the inbox.", duration: 2500 })
       } else {
         if (res.statusCode === 404) {
-          setConversations((prev) => prev.filter((c) => c.id !== targetId))
+          sharedRemoveConversationById(targetId)
           if (selectedId === targetId) setSelectedId(null)
         }
         toast({
@@ -1175,7 +1090,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
           })
         } else {
           if (res.statusCode === 404) {
-            setConversations((prev) => prev.filter((c) => c.id !== targetId))
+            sharedRemoveConversationById(targetId)
             if (selectedId === targetId) setSelectedId(null)
           }
           toast({
@@ -1271,7 +1186,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         toast({ title: "Conversation closed", description: currentConv.customerName, duration: 2500 })
       } else {
         if (res.statusCode === 404) {
-          setConversations((prev) => prev.filter((c) => c.id !== targetId))
+          sharedRemoveConversationById(targetId)
           if (selectedId === targetId) setSelectedId(null)
         }
         toast({
@@ -1308,7 +1223,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         })
       } else {
         if (res.statusCode === 404) {
-          setConversations((prev) => prev.filter((c) => c.id !== targetId))
+          sharedRemoveConversationById(targetId)
           if (selectedId === targetId) setSelectedId(null)
         }
         toast({
