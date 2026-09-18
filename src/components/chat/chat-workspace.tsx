@@ -16,6 +16,7 @@ interface ChatWorkspaceProps {
   messages: WhatsAppMessage[]
   messagesLoading?: boolean
   sendingBusy?: boolean
+  historyTruncatedWarning?: string | null
 
   attachPreview?: WhatsAppConversationMedia[]
   onClearAttach?: (idx?: number) => void
@@ -82,6 +83,7 @@ export function ChatWorkspace({
   closePending,
   reopenPending,
   unassignPending,
+  historyTruncatedWarning = null,
 }: ChatWorkspaceProps) {
   return (
     <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
@@ -102,6 +104,11 @@ export function ChatWorkspace({
         reopenPending={reopenPending}
         unassignPending={unassignPending}
       />
+      {historyTruncatedWarning ? (
+        <div className="shrink-0 border-b border-amber-300/60 bg-amber-50 px-4 py-2 text-[11.5px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800/40">
+          {historyTruncatedWarning}
+        </div>
+      ) : null}
       <div className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
         <ChatMessageList
           conversation={conversation}

@@ -675,11 +675,20 @@ function demoMessagesFallback(conversationId: string): WhatsAppMessage[] {
 /**
  * Sort messages chronologically (oldest first). Backend may return newest-first.
  * Frontend adapter guarantees chronological display for the message list.
+ *
+ * Deterministic tie-breaker: when createdAt timestamps are equal, fall back to
+ * an ascending String-based comparison of message.id. WhatsAppMessage.id is
+ * typed `string` so numeric-string ids sort correctly via localeCompare with
+ * numeric: true, while non-numeric ids also get a stable global order.
  */
-function chronologicalSort(messages: WhatsAppMessage[]): WhatsAppMessage[] {
+export function chronologicalSort(messages: WhatsAppMessage[]): WhatsAppMessage[] {
   if (!Array.isArray(messages) || messages.length < 2) return messages
   const copy = messages.slice()
-  copy.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+  copy.sort((a, b) => {
+    const dt = a.createdAt.getTime() - b.createdAt.getTime()
+    if (dt !== 0) return dt
+    return String(a.id).localeCompare(String(b.id), undefined, { numeric: true, sensitivity: "base" })
+  })
   return copy
 }
 
@@ -864,6 +873,74 @@ export interface ChatMessagesResult {
   loadedFromBackend: boolean
   empty: boolean
   error: ApiError | null
+  count?: number
+  truncated?: boolean
+}
+
+/* =========================================================================
+   Message pagination helpers (LOCAL ONLY — no global client.ts changes).
+   ======================================================================*/
+
+/**
+ * Normalize a backend-provided `next` URL for consumption by `apiFetch`,
+ * which ALWAYS prepends `${API_BASE_URL}/api` to clean paths.
+ *
+ * Supports:
+ *   A. Absolute `https://nabat.online/api/saas/.../messages/?page=2`
+ *   B. Root-relative `/api/saas/.../messages/?page=2`
+ *   C. Path-relative `messages/?page=2` (resolved against current page URL).
+ *
+ * Returns:
+ *   - `{ kind: "api", path: "/saas/.../messages/", query: {...} }` when safe.
+ *   - `{ kind: "rejected" }` when origin/prefix is mismatched or URL is invalid.
+ */
+type NormalizedNextPath =
+  | { kind: "api"; path: string; query: Record<string, string> }
+  | { kind: "rejected" }
+
+function getMessagesBaseUrl(conversationId: string): string {
+  const cid = encodeURIComponent(conversationId)
+  const suffix = `/api/saas/chat/conversations/${cid}/messages/`
+  return `${API_BASE_URL}${suffix}`
+}
+
+function normalizeNextUrl(nextUrl: unknown, conversationId: string): NormalizedNextPath {
+  if (typeof nextUrl !== "string" || nextUrl.length === 0) return { kind: "rejected" }
+  let parsed: URL
+  try {
+    // Resolve relative paths (B and C) against the fully-qualified first-page URL.
+    const base = getMessagesBaseUrl(conversationId)
+    parsed = new URL(nextUrl, base)
+  } catch {
+    return { kind: "rejected" }
+  }
+  const expectedOrigin = API_BASE_URL ? new URL(API_BASE_URL, window.location.href).origin : window.location.origin
+  if (parsed.origin !== expectedOrigin) return { kind: "rejected" }
+  if (!parsed.pathname.startsWith("/api/")) return { kind: "rejected" }
+  const cleanPath = parsed.pathname.slice("/api".length) || "/"
+  const query: Record<string, string> = {}
+  for (const [k, v] of parsed.searchParams.entries()) query[k] = v
+  return { kind: "api", path: cleanPath.startsWith("/") ? cleanPath : `/${cleanPath}`, query }
+}
+
+/* Extract paginated-wrapper fields safely, when present. */
+interface PaginatedEnvelope {
+  count: number | null
+  next: string | null
+  previous: string | null
+}
+function readPaginatedEnvelope(raw: unknown): PaginatedEnvelope {
+  const empty: PaginatedEnvelope = { count: null, next: null, previous: null }
+  if (!raw || typeof raw !== "object") return empty
+  const any = raw as Record<string, unknown>
+  const count = typeof any.count === "number" && Number.isFinite(any.count) ? any.count : null
+  const next = any.next == null ? null : typeof any.next === "string" ? any.next : null
+  const previous = any.previous == null ? null : typeof any.previous === "string" ? any.previous : null
+  return { count, next, previous }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError"
 }
 
 export async function fetchConversationMessages(
@@ -878,27 +955,111 @@ export async function fetchConversationMessages(
     error: null,
   })
   if (!USE_BACKEND_API) return demoFallbackResult()
+  const firstPagePath = `/saas/chat/conversations/${encodeURIComponent(conversationId)}/messages/`
+
+  const abortSignal = opts?.signal
+  const addSignalTo = (innerOpts?: ApiRequestOptions): ApiRequestOptions | undefined => {
+    if (!abortSignal) return innerOpts
+    return { ...(innerOpts ?? {}), signal: abortSignal }
+  }
+
   try {
-    const raw = await apiFetch<unknown>(
-      `/saas/chat/conversations/${encodeURIComponent(conversationId)}/messages/`,
-      { method: "GET", ...opts }
-    )
-    const mapped = safeMessageList(raw)
-    // Backend returns newest-first → frontend adapter displays chronological (oldest first).
-    const chronological = chronologicalSort(mapped)
+    const firstRaw = await apiFetch<unknown>(firstPagePath, { method: "GET", ...addSignalTo(opts) })
+    const firstEnvelope = readPaginatedEnvelope(firstRaw)
+    const firstMapped = safeMessageList(firstRaw)
+    const seenMessages = new Map<string, WhatsAppMessage>()
+    for (const m of firstMapped) seenMessages.set(String(m.id), m)
+    const seenNextUrls = new Set<string>()
+
+    let count: number | null = firstEnvelope.count
+    let nextRaw: string | null = firstEnvelope.next
+    let truncated = false
+    let paginationError: ApiError | null = null
+
+    const countReached = (): boolean =>
+      count != null && count >= 0 && seenMessages.size >= count
+
+    while (typeof nextRaw === "string" && nextRaw.length > 0 && !countReached()) {
+      const normalized = normalizeNextUrl(nextRaw, conversationId)
+      if (normalized.kind === "rejected") {
+        truncated = true
+        paginationError =
+          paginationError ??
+          new ApiError(
+            422,
+            firstPagePath,
+            "Rejected an untrusted pagination URL origin while loading messages.",
+            null
+          )
+        break
+      }
+      const normKey = `${normalized.path}?${new URLSearchParams(normalized.query).toString()}`
+      if (seenNextUrls.has(normKey)) {
+        truncated = true
+        paginationError =
+          paginationError ??
+          new ApiError(
+            409,
+            firstPagePath,
+            "Cyclic pagination URL detected while loading messages.",
+            null
+          )
+        break
+      }
+      seenNextUrls.add(normKey)
+      let pageRaw: unknown
+      try {
+        pageRaw = await apiFetch<unknown>(normalized.path, {
+          method: "GET",
+          query: normalized.query,
+          ...addSignalTo(opts),
+        })
+      } catch (pageErr) {
+        if (isAbortError(pageErr)) throw pageErr
+        truncated = true
+        paginationError =
+          paginationError ??
+          (pageErr instanceof ApiError
+            ? pageErr
+            : new ApiError(
+                502,
+                firstPagePath,
+                pageErr instanceof Error ? pageErr.message : "Unable to load additional messages.",
+                null
+              ))
+        break
+      }
+      const pageEnvelope = readPaginatedEnvelope(pageRaw)
+      if (count == null && pageEnvelope.count != null) count = pageEnvelope.count
+      const pageMapped = safeMessageList(pageRaw)
+      for (const m of pageMapped) seenMessages.set(String(m.id), m)
+      nextRaw = pageEnvelope.next
+    }
+
+    const chronological = chronologicalSort(Array.from(seenMessages.values()))
     return {
       messages: chronological,
       loadedFromBackend: true,
       empty: chronological.length === 0,
-      error: null,
+      error: truncated ? paginationError : null,
+      count: count ?? undefined,
+      truncated,
     }
   } catch (err) {
+    if (isAbortError(err)) {
+      return {
+        messages: [],
+        loadedFromBackend: false,
+        empty: true,
+        error: null,
+      }
+    }
     const apiErr =
       err instanceof ApiError
         ? err
         : new ApiError(
             500,
-            `/saas/chat/conversations/${conversationId}/messages/`,
+            firstPagePath,
             err instanceof Error ? err.message : "Unknown error.",
             null
           )

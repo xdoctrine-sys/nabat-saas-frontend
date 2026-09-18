@@ -27,6 +27,7 @@ import {
   canCurrentUserAssignOthers,
   getCurrentStaffUserDemo,
   createChatClientRequestId,
+  chronologicalSort,
   type ChatMutationResult,
   type ChatAssignableUser,
 } from "@/services/api/whatsapp-chat"
@@ -103,6 +104,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
   )
   const [messagesMap, setMessagesMap] = React.useState<Record<string, WhatsAppMessage[]>>({})
   const [messagesLoading, setMessagesLoading] = React.useState<boolean>(false)
+  const [truncatedMessageIds, setTruncatedMessageIds] = React.useState<Record<string, boolean>>({})
 
   const [showConversationsMobile, setShowConversationsMobile] =
     React.useState<boolean>(true)
@@ -158,10 +160,9 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
     if (!selectedId) return []
     const list = messagesMap[selectedId]
     const base = Array.isArray(list) ? list.slice() : []
-    // Chronological display (oldest → newest). Defensive: always re-sort just in
-    // case upstream adapter or backend changed ordering.
-    base.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-    return base
+    // Chronological display (oldest → newest) with deterministic id tie-breaker.
+    // Defensive: always re-sort just in case upstream adapter or backend changed ordering.
+    return chronologicalSort(base)
   }, [messagesMap, selectedId])
 
   // --- STEP 4B: Upsert a conversation (sidebar + selected cache) ------------
@@ -268,8 +269,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         byId.set(u.id, u)
         if (u.direction === "outgoing") hasOutgoing = true
       }
-      const merged = Array.from(byId.values())
-      merged.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      const merged = chronologicalSort(Array.from(byId.values()))
       return { ...prev, [id]: merged }
     })
     convUpdate(id, (draft) => {
@@ -283,8 +283,7 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
           latestOutgoing = u
         }
       }
-      const merged = Array.from(byId.values())
-      merged.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      const merged = chronologicalSort(Array.from(byId.values()))
       draft.messages = merged
       const last = merged[merged.length - 1]
       if (last) {
@@ -427,11 +426,12 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         signal: controller.signal,
       })
       if (cancelled || controller.signal.aborted) return
-      if (msgRes.error && USE_BACKEND_API) {
+      const messages = Array.isArray(msgRes.messages) ? msgRes.messages : []
+      if (messages.length === 0 && msgRes.error && !msgRes.truncated && USE_BACKEND_API) {
         setError(msgRes.error.message || "Unable to load messages.")
       }
-      const messages = Array.isArray(msgRes.messages) ? msgRes.messages : []
       setMessagesMap((prev) => ({ ...prev, [selectedId]: messages }))
+      setTruncatedMessageIds((prev) => ({ ...prev, [selectedId]: msgRes.truncated === true }))
       setMessagesLoading(false)
       // Seed conversation.messages cache too (for row preview).
       setConversations((prev) =>
@@ -1426,6 +1426,11 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
         messages={safeMessages}
         messagesLoading={messagesLoading}
         sendingBusy={sending}
+        historyTruncatedWarning={
+          selectedId && truncatedMessageIds[selectedId]
+            ? "Unable to load full message history. Showing the messages that were loaded."
+            : null
+        }
         attachPreview={attachPreview}
         onClearAttach={handleClearAttach}
         onAttachLocalFile={handleAttachLocalFile}
@@ -1518,6 +1523,11 @@ export function ChatPage({ focusConversationId }: ChatPageProps = {}) {
           messages={safeMessages}
           messagesLoading={messagesLoading}
           sendingBusy={sending}
+          historyTruncatedWarning={
+            selectedId && truncatedMessageIds[selectedId]
+              ? "Unable to load full message history. Showing the messages that were loaded."
+              : null
+          }
           attachPreview={attachPreview}
           onClearAttach={handleClearAttach}
           onAttachLocalFile={handleAttachLocalFile}
