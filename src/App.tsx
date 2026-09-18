@@ -80,17 +80,7 @@ function App() {
             }
           />
           <Route
-            path="/chat"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <ChatPage />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/chat/:conversationId"
+            path="/chat/:conversationId?"
             element={
               <ProtectedRoute>
                 <AppLayout>
