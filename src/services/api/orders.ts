@@ -1,5 +1,13 @@
 import type { DemoOrder, OrderStatus } from "@/data/demo-orders"
 import { ORDER_STATUSES } from "@/data/demo-orders"
+import type {
+  OrderPaymentVerification,
+  PaymentMethod,
+  OrderCreatedBy,
+  PaymentVerifier,
+  PaymentProof,
+  PaymentStatus,
+} from "@/data/demo-orders"
 import {
   buildDemoOrderActivity,
   buildDemoOrderDetail,
@@ -13,7 +21,7 @@ import {
   USE_BACKEND_API,
   fallbackWarn,
   isPaginated,
-  API_BASE_URL,
+  buildUrl as clientBuildUrl,
 } from "./client"
 import type {
   ApiCreateOrderItem,
@@ -24,6 +32,10 @@ import type {
   ApiOrderStatus,
   ApiOrderSummary,
   ApiTimelineEventRaw,
+  ApiOrderPaymentVerification,
+  ApiCreatedBy,
+  ApiPaymentVerifier,
+  ApiPaymentProof,
 } from "./types"
 import { textFromLocalized as safeText } from "./products"
 
@@ -64,10 +76,6 @@ export function resolveOrderItemImage(item: unknown): string | null {
 }
 
 export const resolveAddonImage = resolveOrderItemImage
-
-function pickImageFromObject(obj: unknown): string | null {
-  return resolveOrderItemImage(obj)
-}
 
 const BACKEND_TO_FRONTEND_STATUS: Record<ApiOrderStatus | string, OrderStatus> = {
   new_order: "New",
@@ -391,7 +399,209 @@ function parseDelivery(raw: ApiOrderDetailRaw, orderId: string): Delivery {
   }
 }
 
+function mapCreatedBy(api: ApiCreatedBy | null | undefined): OrderCreatedBy | null {
+  if (!api) return null
+  return {
+    id: String(api.id),
+    name: String(api.name ?? "Staff"),
+  }
+}
+
+function mapPaymentVerifier(api: ApiPaymentVerifier | null | undefined): PaymentVerifier | null {
+  if (!api) return null
+  return {
+    id: String(api.id),
+    name: String(api.name ?? "Staff"),
+  }
+}
+
+function mapPaymentProof(api: ApiPaymentProof | null | undefined): PaymentProof | null {
+  if (!api) return null
+  return {
+    name: String(api.name ?? ""),
+    contentType: String(api.contentType ?? "application/octet-stream"),
+    size: toNumber(api.size, 0),
+    downloadUrl: String(api.downloadUrl ?? ""),
+  }
+}
+
+function mapPaymentVerification(
+  api: ApiOrderPaymentVerification | null | undefined
+): OrderPaymentVerification | null {
+  if (!api) return null
+  return {
+    id: String(api.id),
+    status: String(api.status ?? "pending"),
+    paymentMethod: (api.paymentMethod ?? "cash") as PaymentMethod,
+    amountReceived: toNumber(api.amountReceived, 0),
+    currency: String(api.currency ?? "QAR"),
+    reference: api.reference ? String(api.reference) : null,
+    note: api.note ? String(api.note) : null,
+    proof: mapPaymentProof(api.proof),
+    verifiedBy: mapPaymentVerifier(api.verifiedBy),
+    verifiedAt: api.verifiedAt ? toDate(api.verifiedAt, null as unknown as Date) || null : null,
+    createdAt: toDate(api.createdAt),
+  }
+}
+
+function derivePaymentStatus(
+  rawPaymentStatus: string | null | undefined,
+  paymentVerified: boolean | null | undefined,
+  paymentVerification: OrderPaymentVerification | null
+): PaymentStatus {
+  if (paymentVerified === true || paymentVerification?.verifiedBy) return "verified"
+  if (paymentVerification || rawPaymentStatus === "pending") return "pending"
+  if (rawPaymentStatus === "unpaid" || rawPaymentStatus == null) return "unpaid"
+  return rawPaymentStatus as PaymentStatus
+}
+
+export function buildPaymentProofUrl(orderId: string): string {
+  const numericMatch = /(\d+)/.exec(String(orderId || ""))
+  const numericId = numericMatch ? numericMatch[1] : String(orderId || "0")
+  return clientBuildUrl(`/saas/orders/${encodeURIComponent(numericId)}/payment-verification/proof/`)
+}
+
+export interface VerifyPaymentInput {
+  orderId: string
+  paymentMethod: PaymentMethod
+  amountReceived: number
+  reference?: string | null
+  note?: string | null
+  proofFile: File | null
+  password: string
+}
+
+export interface VerifyPaymentResult {
+  ok: boolean
+  verification: OrderPaymentVerification | null
+  error?: {
+    code: string
+    message: string
+  }
+  uncertain?: boolean
+}
+
+export class PaymentVerificationError extends Error {
+  readonly code: string
+  readonly rawBody: unknown
+  readonly uncertain: boolean
+  constructor(code: string, message: string, rawBody?: unknown, uncertain = false) {
+    super(message)
+    this.name = "PaymentVerificationError"
+    this.code = code
+    this.rawBody = rawBody
+    this.uncertain = uncertain
+  }
+}
+
+export async function verifyOrderPayment(
+  input: VerifyPaymentInput
+): Promise<VerifyPaymentResult> {
+  if (!USE_BACKEND_API) {
+    throw new PaymentVerificationError(
+      "BACKEND_DISABLED",
+      "Backend API is disabled (VITE_USE_BACKEND_API=false). Cannot verify payment."
+    )
+  }
+  const numericMatch = /(\d+)/.exec(String(input.orderId || ""))
+  const numericId = numericMatch ? numericMatch[1] : String(input.orderId || "0")
+
+  const form = new FormData()
+  form.append("paymentMethod", input.paymentMethod)
+  form.append("amountReceived", String(input.amountReceived))
+  if (input.reference) form.append("reference", String(input.reference))
+  if (input.note) form.append("note", String(input.note))
+  if (input.proofFile) form.append("proofFile", input.proofFile)
+  form.append("password", input.password)
+
+  let respRaw: unknown
+  let httpStatus: number | null = null
+  try {
+    respRaw = await apiFetch<unknown>(
+      `/saas/orders/${encodeURIComponent(numericId)}/payment-verification/`,
+      {
+        method: "POST",
+        body: form as any,
+        skipJsonContentType: true,
+      }
+    )
+  } catch (err) {
+    const anyErr = err as any
+    httpStatus = Number(anyErr?.status ?? 0) || null
+    const body = anyErr?.responseBody
+    const code = extractPaymentErrorCode(body, httpStatus)
+    const message = code === "INVALID_PASSWORD"
+      ? "Incorrect password. Payment was not validated."
+      : code === "PAYMENT_ALREADY_VERIFIED"
+      ? "Payment has already been verified."
+      : code === "PAYMENT_PROOF_REQUIRED"
+      ? "Payment proof is required for manual payment methods."
+      : anyErr?.message || "Payment verification failed."
+    const networkIssue = !httpStatus || httpStatus === 0
+    const uncertain =
+      networkIssue ||
+      (httpStatus != null && httpStatus >= 500) ||
+      code === "UNKNOWN"
+    throw new PaymentVerificationError(code, message, body, uncertain)
+  }
+
+  let verification: OrderPaymentVerification | null = null
+  try {
+    if (respRaw && typeof respRaw === "object") {
+      const anyResp = respRaw as Record<string, unknown>
+      const candidate =
+        (anyResp.paymentVerification as ApiOrderPaymentVerification) ??
+        (anyResp.verification as ApiOrderPaymentVerification) ??
+        (anyResp.data as ApiOrderPaymentVerification) ??
+        (respRaw as unknown as ApiOrderPaymentVerification)
+      verification = mapPaymentVerification(candidate)
+    }
+  } catch (_) {
+    verification = null
+  }
+  return { ok: true, verification }
+}
+
+function extractPaymentErrorCode(body: unknown, status: number | null): string {
+  if (!body || typeof body !== "object") {
+    if (status === 403) return "PERMISSION_DENIED"
+    if (status === 404) return "ORDER_NOT_FOUND"
+    if (status === 400) return "INVALID_REQUEST"
+    return "UNKNOWN"
+  }
+  const o = body as Record<string, unknown>
+  const candidates: unknown[] = [o.code, (o.error as any)?.code, (o.detail as any)?.code, o.detail]
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue
+    const upper = raw.toUpperCase()
+    if (upper.includes("INVALID_PASSWORD") || upper.includes("INCORRECT_PASSWORD") || upper.includes("PASSWORD"))
+      return "INVALID_PASSWORD"
+    if (upper.includes("ALREADY_VERIFIED") || upper.includes("PAYMENT_ALREADY"))
+      return "PAYMENT_ALREADY_VERIFIED"
+    if (upper.includes("PROOF_REQUIRED") || upper.includes("PROOF") && upper.includes("REQUIRED"))
+      return "PAYMENT_PROOF_REQUIRED"
+    if (upper.includes("PERMISSION") || upper.includes("FORBIDDEN"))
+      return "PERMISSION_DENIED"
+    if (upper.includes("NOT_FOUND")) return "ORDER_NOT_FOUND"
+    if (upper.includes("INVALID_PAYMENT_METHOD")) return "INVALID_PAYMENT_METHOD"
+    if (upper.includes("FILE") && upper.includes("LARGE")) return "FILE_TOO_LARGE"
+    if (upper.includes("FILE") && upper.includes("TYPE")) return "INVALID_FILE"
+    if (upper.includes("INVALID_FILE")) return "INVALID_FILE"
+  }
+  if (status === 403) return "PERMISSION_DENIED"
+  if (status === 404) return "ORDER_NOT_FOUND"
+  return "UNKNOWN"
+}
+
 export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOrder {
+  const createdBy = mapCreatedBy(api.createdBy)
+  const verifiedBy = mapPaymentVerifier(api.paymentVerifiedBy)
+  const paymentVerified = Boolean(api.paymentVerified) || verifiedBy !== null
+  const paymentStatus = derivePaymentStatus(
+    api.paymentStatus,
+    paymentVerified,
+    null
+  )
   return {
     id: String(api.id),
     orderNumber: api.orderNumber || `NB-${api.id}`,
@@ -401,6 +611,13 @@ export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOr
     itemsCount: toNumber(api.itemsCount, 0),
     status: statusFromBackend(api.status),
     createdAt: toDate(api.created_at),
+    createdBy,
+    paymentVerified,
+    paymentVerifiedAt: api.paymentVerifiedAt
+      ? toDate(api.paymentVerifiedAt, null as unknown as Date) || null
+      : null,
+    paymentVerifiedBy: verifiedBy,
+    paymentStatus,
   }
 }
 
@@ -434,6 +651,20 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
   }))
   const createdAt = toDate(api.createdAt ?? api.created_at ?? summaryBase?.createdAt ?? new Date())
   const updatedAt = toDate(api.updatedAt ?? api.updated_at ?? createdAt)
+  const createdBy = mapCreatedBy(api.createdBy) ?? summaryBase?.createdBy ?? null
+  const paymentVerification = mapPaymentVerification(api.paymentVerification)
+  const paymentVerified =
+    Boolean(api.paymentVerified) ||
+    paymentVerification?.verifiedBy !== null ||
+    summaryBase?.paymentVerified === true
+  const paymentStatus = derivePaymentStatus(
+    api.paymentStatus ?? api.payment_status ?? summaryBase?.paymentStatus,
+    paymentVerified,
+    paymentVerification
+  )
+  const paymentMethod = (paymentVerification?.paymentMethod ??
+    summaryBase?.paymentMethod ??
+    null) as PaymentMethod | null
   const summaryOrder: DemoOrder = summaryBase ?? {
     id,
     orderNumber,
@@ -443,6 +674,12 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
     itemsCount: lines.reduce((s, l) => s + l.quantity, 0),
     status,
     createdAt,
+    createdBy,
+    paymentVerified,
+    paymentStatus,
+    paymentMethod,
+    paymentVerifiedBy: paymentVerification?.verifiedBy ?? null,
+    paymentVerifiedAt: paymentVerification?.verifiedAt ?? null,
   }
   const timeline = parseTimelineEvents(api, id)
   const delivery = parseDelivery(api, id)
@@ -477,6 +714,13 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
     itemsCount: lines.reduce((s, l) => s + l.quantity, 0),
     createdAt,
     updatedAt,
+    createdBy,
+    paymentVerified,
+    paymentVerification,
+    paymentStatus,
+    paymentMethod,
+    paymentVerifiedBy: paymentVerification?.verifiedBy ?? summaryBase?.paymentVerifiedBy ?? null,
+    paymentVerifiedAt: paymentVerification?.verifiedAt ?? summaryBase?.paymentVerifiedAt ?? null,
   }
   return { detail, activity: timeline }
 }
@@ -552,12 +796,15 @@ export async function fetchOrderDetail(
         void 0
       }
     }
-    const api = await apiFetch<ApiOrderDetailRaw>(`/orders/${encodeURIComponent(numericId)}/`, {
+    const apiRaw = await apiFetch<ApiOrderDetailRaw>(`/orders/${encodeURIComponent(numericId)}/`, {
       method: "GET",
     })
-    if (!api || typeof api !== "object") {
+    if (!apiRaw || typeof apiRaw !== "object") {
       return null
     }
+    const api = (
+      typeof (apiRaw as any).data === "object" && (apiRaw as any).data ? (apiRaw as any).data : apiRaw
+    ) as ApiOrderDetailRaw
     let mapped: { detail: DemoOrderDetail; activity: OrderActivityEvent[] }
     try {
       mapped = mapApiOrderDetailToWorkspaceOrderDetail(api)

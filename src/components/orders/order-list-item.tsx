@@ -2,13 +2,13 @@ import * as React from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import type { DemoOrder, OrderStatus } from "@/data/demo-orders"
+import type { DemoOrder, OrderStatus, PaymentStatus } from "@/data/demo-orders"
 import {
   buildBackendSaasOrderInvoicePdfUrl,
   openBackendInvoiceInNewTab,
 } from "@/services/api/invoice-settings"
 import { USE_BACKEND_API } from "@/services/api/client"
-import { FileText, Download } from "lucide-react"
+import { FileText, Download, CheckCircle2, Clock, AlertCircle } from "lucide-react"
 
 const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "destructive"> = {
   New: "default",
@@ -18,6 +18,47 @@ const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "
   "Out for Delivery": "outline",
   Delivered: "outline",
   Cancelled: "destructive",
+}
+
+function paymentBadgeMeta(paymentStatus: PaymentStatus | null | undefined, verified: boolean | null | undefined): {
+  label: string
+  variant: "default" | "secondary" | "outline" | "destructive"
+  icon: React.ReactNode
+} | null {
+  if (verified) {
+    return {
+      label: "Paid",
+      variant: "default",
+      icon: <CheckCircle2 className="h-2.5 w-2.5" />,
+    }
+  }
+  const s = paymentStatus
+  if (s === "verified") {
+    return {
+      label: "Paid",
+      variant: "default",
+      icon: <CheckCircle2 className="h-2.5 w-2.5" />,
+    }
+  }
+  if (s === "pending") {
+    return {
+      label: "Pending",
+      variant: "secondary",
+      icon: <Clock className="h-2.5 w-2.5" />,
+    }
+  }
+  if (s === "unpaid") {
+    return {
+      label: "Unpaid",
+      variant: "outline",
+      icon: <AlertCircle className="h-2.5 w-2.5" />,
+    }
+  }
+  return {
+    label: "Unpaid",
+    variant: "outline",
+    icon: <AlertCircle className="h-2.5 w-2.5" />,
+  }
 }
 
 function formatTime(d: Date): string {
@@ -84,11 +125,26 @@ export function OrderListItem({ order, selected, onSelect }: OrderListItemProps)
         </div>
         <div className="w-full">
           <div className="font-semibold text-sidebar-foreground">{order.orderNumber}</div>
-          <div className="mt-1 flex w-full items-center gap-2">
+          <div className="mt-1 flex w-full flex-wrap items-center gap-2">
             <span className="truncate text-xs text-muted-foreground">
               {order.itemsCount} items · QAR {order.total}
             </span>
-            <Badge variant={statusVariant[order.status]} className="ml-auto shrink-0">
+            {(() => {
+              const p = paymentBadgeMeta(order.paymentStatus, order.paymentVerified)
+              if (!p) return null
+              return (
+                <Badge
+                  variant={p.variant}
+                  className="ml-auto shrink-0 h-5 px-1.5 text-[10px]"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {p.icon}
+                    {p.label}
+                  </span>
+                </Badge>
+              )
+            })()}
+            <Badge variant={statusVariant[order.status]} className="shrink-0">
               {order.status}
             </Badge>
           </div>

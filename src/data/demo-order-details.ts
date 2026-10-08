@@ -1,6 +1,9 @@
 import type {
   DemoOrder,
   OrderStatus,
+  OrderPaymentVerification,
+  OrderCreatedBy,
+  PaymentMethod,
 } from "@/data/demo-orders"
 import type {
   InvoiceLineItem,
@@ -171,6 +174,7 @@ export interface DemoOrderDetail extends DemoOrder {
   orderNotes: OrderNote[]
   delivery: Delivery
   updatedAt: Date
+  paymentVerification: OrderPaymentVerification | null
 }
 
 export const detailFromCreated = (
@@ -186,6 +190,7 @@ export const detailFromCreated = (
   discountAmount: created.discountAmount,
   orderNotes: [],
   delivery: buildBlankDelivery(base, created.address, base.status === "Ready"),
+  paymentVerification: null,
 })
 
 function buildBlankDelivery(
@@ -755,6 +760,7 @@ export function buildDemoOrderDetail(base: DemoOrder): DemoOrderDetail {
       },
       base.status === "Ready" || base.status === "Out for Delivery" || base.status === "Delivered"
     )
+  const paymentVerification = buildDemoPaymentVerification(base)
   return {
     ...base,
     mobileNumber: base.customerPhone,

@@ -3,6 +3,8 @@ import { OrderDetailsHeader } from "@/components/orders/details/order-details-he
 import { OrderCustomerSection } from "@/components/orders/details/order-customer-section"
 import { OrderDeliverySection } from "@/components/orders/details/order-delivery-section"
 import { OrderDeliveryStatusSection } from "@/components/orders/details/order-delivery-status-section"
+import { OrderPaymentSection } from "@/components/orders/details/order-payment-section"
+import { PaymentVerificationDialog } from "@/components/orders/details/payment-verification-dialog"
 import { OrderNotesSection } from "@/components/orders/details/order-notes-section"
 import { OrderItemsSection } from "@/components/orders/details/order-items-section"
 import { OrderSummarySection } from "@/components/orders/details/order-summary-section"
@@ -20,8 +22,10 @@ import type {
   ActivityFilterCategory,
   ActivityActor,
 } from "@/data/demo-order-details"
-import type { OrderStatus } from "@/data/demo-orders"
+import type { OrderStatus, OrderPaymentVerification } from "@/data/demo-orders"
 import type { DeliveryAddress } from "@/services/demo-orders-create"
+import type { VerifyPaymentResult } from "@/services/api/orders"
+import { PAYMENT_METHOD_LABELS } from "@/data/demo-orders"
 // Exigence #4: jsPDF / generateInvoicePdf local frontend generator remplacé par backend PDF officiel.
 import {
   generateInvoicePdf as _legacyGenerateInvoicePdf,
@@ -185,6 +189,36 @@ export function OrderDetailsView({
     category: ProductCategory
     currentAddonIds: string[]
   } | null>(null)
+
+  const [paymentVerifyOpen, setPaymentVerifyOpen] = React.useState(false)
+  const handlePaymentVerified = React.useCallback((res: VerifyPaymentResult) => {
+    const v = res.verification
+    if (!v) return
+    onUpdate((draft) => {
+      draft.paymentVerification = v as OrderPaymentVerification
+      draft.paymentVerified = true
+      draft.paymentStatus = "verified"
+      draft.paymentMethod = v.paymentMethod
+      draft.paymentVerifiedBy = v.verifiedBy
+      draft.paymentVerifiedAt = v.verifiedAt
+    })
+    try {
+      const amtLabel = `QAR ${Number(v.amountReceived ?? 0).toFixed(2)}`
+      const methodLabel = (PAYMENT_METHOD_LABELS as Record<string, string>)[v.paymentMethod] ?? v.paymentMethod
+      push({
+        type: "payment_verified",
+        title: "Payment verified",
+        description: `${methodLabel} · ${amtLabel}${v.reference ? ` · Ref: ${v.reference}` : ""}${v.verifiedBy?.name ? ` · by ${v.verifiedBy.name}` : ""}`,
+        actor: CURRENT_ACTOR,
+        metadata: {
+          method: v.paymentMethod,
+          amount: v.amountReceived,
+          reference: v.reference ?? null,
+          verifier: v.verifiedBy?.name ?? null,
+        },
+      })
+    } catch { /* ignore */ }
+  }, [onUpdate, push])
 
   // Live notes state (mutable independently of Edit Mode)
   const [liveNotes, setLiveNotes] = React.useState<OrderNote[]>(() =>
@@ -905,6 +939,12 @@ export function OrderDetailsView({
                 onViewDelivery={onViewDelivery}
                 className="!border-t-0"
               />
+              <OrderPaymentSection
+                order={order}
+                orderTotal={displayTotals.total}
+                onValidate={() => setPaymentVerifyOpen(true)}
+                className="!border-t-0"
+              />
               <OrderNotesSection
                 notes={liveNotes}
                 orderId={order.id}
@@ -1030,6 +1070,12 @@ export function OrderDetailsView({
                     onViewDelivery={onViewDelivery}
                     className="!border-t-0"
                   />
+                  <OrderPaymentSection
+                    order={order}
+                    orderTotal={displayTotals.total}
+                    onValidate={() => setPaymentVerifyOpen(true)}
+                    className="!border-t-0"
+                  />
                   <OrderNotesSection
                     notes={liveNotes}
                     orderId={order.id}
@@ -1105,6 +1151,13 @@ export function OrderDetailsView({
           onSelect={handleSelectAddon}
         />
       )}
+      <PaymentVerificationDialog
+        open={paymentVerifyOpen}
+        onOpenChange={setPaymentVerifyOpen}
+        order={order}
+        orderTotal={displayTotals.total}
+        onSuccess={handlePaymentVerified}
+      />
     </div>
   )
 

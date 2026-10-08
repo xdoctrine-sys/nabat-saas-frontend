@@ -44,23 +44,6 @@ export type ApiOrderStatus =
   | "cancelled"
   | "refunded"
 
-export interface ApiOrderSummary {
-  id: number
-  orderNumber: string
-  customerName: string
-  customerPhone: string | null
-  status: ApiOrderStatus
-  paymentStatus?: string | null
-  itemsCount: string | number
-  totalAmount: string | number
-  deliveryFee?: string | number | null
-  grandTotal?: string | number | null
-  created_at: string
-  updated_at?: string | null
-  lastActivity?: string | null
-  hasIssue?: string | boolean | null
-}
-
 export interface ApiOrderItemRaw {
   id?: string | number
   product_id?: string | number
@@ -118,6 +101,61 @@ export interface ApiAttachmentRaw {
   created_at?: string
 }
 
+
+export type PaymentMethod = "cash" | "fawran" | "transfer" | "card" | "link"
+
+export interface ApiPaymentProof {
+  name: string
+  contentType: string
+  size: number
+  downloadUrl: string
+}
+
+export interface ApiPaymentVerifier {
+  id: string | number
+  name: string
+}
+
+export interface ApiCreatedBy {
+  id: string | number
+  name: string
+}
+
+export interface ApiOrderPaymentVerification {
+  id: string | number
+  status: string
+  paymentMethod: PaymentMethod
+  amountReceived: string | number
+  currency: string
+  reference: string | null
+  note: string | null
+  proof: ApiPaymentProof | null
+  verifiedBy: ApiPaymentVerifier | null
+  verifiedAt: string | null
+  createdAt: string
+}
+
+export interface ApiOrderSummary {
+  id: number
+  orderNumber: string
+  customerName: string
+  customerPhone: string | null
+  status: ApiOrderStatus
+  paymentStatus?: string | null
+  paymentVerified?: boolean | null
+  paymentVerifiedAt?: string | null
+  paymentVerifiedBy?: ApiPaymentVerifier | null
+  createdBy?: ApiCreatedBy | null
+  itemsCount: string | number
+  totalAmount: string | number
+  deliveryFee?: string | number | null
+  grandTotal?: string | number | null
+  created_at: string
+  updated_at?: string | null
+  lastActivity?: string | null
+  hasIssue?: string | boolean | null
+}
+
 export interface ApiOrderDetailRaw {
   id: number
   orderNumber?: string
@@ -148,6 +186,9 @@ export interface ApiOrderDetailRaw {
   status?: string
   paymentStatus?: string
   payment_status?: string
+  paymentVerified?: boolean | null
+  paymentVerification?: ApiOrderPaymentVerification | null
+  createdBy?: ApiCreatedBy | null
   totals?: string | Record<string, unknown> | null
   subtotal?: string | number
   subtotal_amount?: string | number
@@ -175,49 +216,6 @@ export interface ApiOrderDetailRaw {
   updated_at?: string
   order_notes?: unknown[]
   notes?: unknown[]
-}
-
-export interface ApiCreateOrderItem {
-  product_id: number | string
-  quantity: number
-  unit_price?: string | number
-  addons?: Array<{
-    product_id: number | string
-    quantity?: number
-    unit_price?: string | number
-  }>
-}
-
-export interface ApiCreateOrderAddressNested {
-  zone?: string | null
-  street?: string | null
-  building?: string | null
-  raw?: string | null
-  location_url?: string | null
-  latitude?: number | null
-  longitude?: number | null
-}
-
-export interface ApiCreateOrderCustomerNested {
-  name: string
-  phone: string
-  email?: string | null
-  notes?: string | null
-}
-
-export interface ApiCreateOrderRequest {
-  customer?: ApiCreateOrderCustomerNested | null
-  customer_name?: string
-  customer_phone?: string
-  customer_email?: string | null
-  address?: ApiCreateOrderAddressNested | null
-  items: ApiCreateOrderItem[]
-  payment_method?: string | null
-  payment_status?: string | null
-  delivery_fee?: string | number | null
-  discount?: string | number | null
-  notes?: string | null
-  source?: string
 }
 
 export interface ApiStaffProduct {

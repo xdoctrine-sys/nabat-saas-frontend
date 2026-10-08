@@ -7,6 +7,51 @@ export type OrderStatus =
   | "Delivered"
   | "Cancelled"
 
+export type PaymentMethod = "cash" | "fawran" | "transfer" | "card" | "link"
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  cash: "Cash",
+  fawran: "Fawran",
+  transfer: "Bank Transfer",
+  card: "Card / POS",
+  link: "Payment Link",
+}
+
+export const MANUAL_PAYMENT_METHODS: PaymentMethod[] = ["cash", "fawran", "transfer", "card"]
+
+export interface PaymentProof {
+  name: string
+  contentType: string
+  size: number
+  downloadUrl: string
+}
+
+export interface PaymentVerifier {
+  id: string
+  name: string
+}
+
+export interface OrderCreatedBy {
+  id: string
+  name: string
+}
+
+export type PaymentStatus = "unpaid" | "pending" | "verified"
+
+export interface OrderPaymentVerification {
+  id: string
+  status: string
+  paymentMethod: PaymentMethod
+  amountReceived: number
+  currency: string
+  reference: string | null
+  note: string | null
+  proof: PaymentProof | null
+  verifiedBy: PaymentVerifier | null
+  verifiedAt: Date | null
+  createdAt: Date
+}
+
 export interface DemoOrder {
   id: string
   orderNumber: string
@@ -17,6 +62,12 @@ export interface DemoOrder {
   status: OrderStatus
   createdAt: Date
   updatedAt?: Date
+  paymentStatus?: PaymentStatus | null
+  paymentVerified?: boolean | null
+  paymentVerifiedAt?: Date | null
+  paymentVerifiedBy?: PaymentVerifier | null
+  createdBy?: OrderCreatedBy | null
+  paymentMethod?: PaymentMethod | null
 }
 
 export const ORDER_STATUSES: OrderStatus[] = [
@@ -92,17 +143,31 @@ export function buildDemoOrders(baseDate: Date = new Date()): DemoOrder[] {
     [0, 11, 5],
   ]
 
+  // Chat ↔ Delivery ↔ Conversation explicit IDs.
+  // Pattern: conv by customer name index → conv-khalid / conv-fatima / conv-mohammed ...
   return customers.map((c, i) => {
     const [daysAgo, h, m] = schedule[i]
+    const orderNumber = `NB-${1045 + i}`
+    const creator = (() => {
+      const staffPool: OrderCreatedBy[] = [
+        { id: "staff-sarah", name: "Sarah" },
+        { id: "staff-mohammed", name: "Mohammed" },
+        { id: "staff-youssef", name: "Youssef" },
+      ]
+      return staffPool[i % staffPool.length]
+    })()
     return {
       id: `order-${i + 1}`,
-      orderNumber: `NB-${1045 + i}`,
+      orderNumber,
       customerName: c.name,
       customerPhone: c.phone,
       total: totals[i],
       itemsCount: items[i],
       status: statusCycle[i],
       createdAt: shiftDays(baseDate, daysAgo, h, m),
+      createdBy: creator,
+      paymentStatus: "unpaid" as PaymentStatus,
+      paymentVerified: false,
     }
   })
 }
