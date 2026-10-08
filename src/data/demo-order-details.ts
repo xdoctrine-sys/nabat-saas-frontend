@@ -780,6 +780,71 @@ export function buildDemoOrderDetail(base: DemoOrder): DemoOrderDetail {
     discountAmount,
     orderNotes: notes,
     delivery,
+    paymentVerification,
+  }
+}
+
+const PAYMENT_VERIFICATION_SEEDS: Record<
+  string,
+  {
+    method: PaymentMethod
+    amountFactor?: number
+    verified?: boolean
+    verifier?: string
+    verifierId?: string
+    ref?: string
+    offsetMin?: number
+    withProof?: boolean
+  } | undefined
+> = {
+  "order-11": {
+    method: "fawran",
+    verified: true,
+    verifier: "Ahmed",
+    verifierId: "staff-ahmed",
+    ref: "FWR-ABC123",
+    offsetMin: 52,
+    withProof: true,
+  },
+  "order-2": {
+    method: "cash",
+    amountFactor: 1,
+  },
+  "order-12": {
+    method: "transfer",
+  },
+}
+
+function buildDemoPaymentVerification(order: DemoOrder): OrderPaymentVerification | null {
+  const seed = PAYMENT_VERIFICATION_SEEDS[order.id]
+  if (!seed) return null
+  const amount = Math.round(order.total * (seed.amountFactor ?? 1))
+  const createdAt = seedAddMinutes(order.createdAt, seed.offsetMin ?? 10)
+  const verifiedAt = seed.verified ? seedAddMinutes(createdAt, 2) : null
+  return {
+    id: `pay-verif-${order.id}`,
+    status: seed.verified ? "verified" : "pending",
+    paymentMethod: seed.method,
+    amountReceived: amount,
+    currency: "QAR",
+    reference: seed.ref ?? null,
+    note: seed.verified ? "Payment verified at delivery." : null,
+    proof: seed.withProof
+      ? {
+          name: "receipt.jpg",
+          contentType: "image/jpeg",
+          size: 524288,
+          downloadUrl: `/api/saas/orders/${order.id}/payment-verification/proof/`,
+        }
+      : null,
+    verifiedBy: seed.verified && seed.verifier
+      ? {
+          id: seed.verifierId ?? `staff-${seed.verifier.toLowerCase()}`,
+          name: seed.verifier,
+        }
+      : null,
+    verifiedAt,
+    createdAt,
   }
 }
 
