@@ -190,6 +190,18 @@ export function OrderDetailsView({
     currentAddonIds: string[]
   } | null>(null)
 
+  const push = React.useCallback(
+    (
+      data: Omit<OrderActivityEvent, "id" | "orderId" | "createdAt"> & {
+        createdAt?: Date
+      }
+    ) => {
+      const id = onPushActivity(data)
+      return id
+    },
+    [onPushActivity]
+  )
+
   const [paymentVerifyOpen, setPaymentVerifyOpen] = React.useState(false)
   const handlePaymentVerified = React.useCallback((res: VerifyPaymentResult) => {
     const v = res.verification
@@ -237,18 +249,6 @@ export function OrderDetailsView({
     setAddProductOpen(false)
     setChangeAddonTarget(null)
   }, [order.id])
-
-  const push = React.useCallback(
-    (
-      data: Omit<OrderActivityEvent, "id" | "orderId" | "createdAt"> & {
-        createdAt?: Date
-      }
-    ) => {
-      const id = onPushActivity(data)
-      return id
-    },
-    [onPushActivity]
-  )
 
   const liveSnapshot = React.useMemo<Snapshot>(() => {
     if (editing && snapshot) return snapshot
