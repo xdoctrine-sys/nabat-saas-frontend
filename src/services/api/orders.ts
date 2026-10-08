@@ -446,13 +446,24 @@ function mapPaymentVerification(
 
 function derivePaymentStatus(
   rawPaymentStatus: string | null | undefined,
-  paymentVerified: boolean | null | undefined,
-  paymentVerification: OrderPaymentVerification | null
+  _paymentVerified: boolean | null | undefined,
+  _paymentVerification: OrderPaymentVerification | null
 ): PaymentStatus {
-  if (paymentVerified === true || paymentVerification?.verifiedBy) return "verified"
-  if (paymentVerification || rawPaymentStatus === "pending") return "pending"
+  if (rawPaymentStatus === "verified") return "verified"
+  if (rawPaymentStatus === "approved") return "verified"
+  if (rawPaymentStatus === "paid") return "paid"
+  if (rawPaymentStatus === "partially_paid") return "partially_paid"
+  if (rawPaymentStatus === "pending") return "pending"
   if (rawPaymentStatus === "unpaid" || rawPaymentStatus == null) return "unpaid"
   return rawPaymentStatus as PaymentStatus
+}
+
+export function isPaymentVerificationApproved(
+  v: OrderPaymentVerification | null | undefined
+): boolean {
+  if (!v) return false
+  const s = String(v.status ?? "").toLowerCase()
+  return s === "approved" || s === "verified"
 }
 
 export function buildPaymentProofUrl(orderId: string): string {
@@ -595,12 +606,33 @@ function extractPaymentErrorCode(body: unknown, status: number | null): string {
 
 export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOrder {
   const createdBy = mapCreatedBy(api.createdBy)
-  const verifiedBy = mapPaymentVerifier(api.paymentVerifiedBy)
-  const paymentVerified = Boolean(api.paymentVerified) || verifiedBy !== null
+  const summaryVerifiedBy = mapPaymentVerifier(api.paymentVerifiedBy)
+  const verificationApproved =
+    isPaymentVerificationApproved({
+      status: api.paymentVerified ? "approved" : "pending",
+      verifiedBy: summaryVerifiedBy,
+    } as unknown as OrderPaymentVerification) && summaryVerifiedBy !== null
+  const summaryPaymentVerification: DemoOrder["paymentVerification"] =
+    summaryVerifiedBy && verificationApproved
+      ? {
+          id: `pay-verif-summary-${api.id}`,
+          status: "approved",
+          paymentMethod: (null as unknown) as PaymentMethod,
+          amountReceived: toNumber(api.totalAmount ?? api.grandTotal, 0),
+          reference: null,
+          verifiedBy: summaryVerifiedBy,
+          verifiedAt: api.paymentVerifiedAt
+            ? toDate(api.paymentVerifiedAt, null as unknown as Date) || null
+            : null,
+          proof: null,
+          createdAt: toDate(api.created_at),
+        }
+      : null
+  const paymentVerified = summaryPaymentVerification != null
   const paymentStatus = derivePaymentStatus(
     api.paymentStatus,
     paymentVerified,
-    null
+    summaryPaymentVerification
   )
   return {
     id: String(api.id),
@@ -613,10 +645,9 @@ export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOr
     createdAt: toDate(api.created_at),
     createdBy,
     paymentVerified,
-    paymentVerifiedAt: api.paymentVerifiedAt
-      ? toDate(api.paymentVerifiedAt, null as unknown as Date) || null
-      : null,
-    paymentVerifiedBy: verifiedBy,
+    paymentVerifiedAt: summaryPaymentVerification?.verifiedAt ?? null,
+    paymentVerifiedBy: summaryPaymentVerification?.verifiedBy ?? null,
+    paymentVerification: summaryPaymentVerification,
     paymentStatus,
   }
 }
@@ -653,10 +684,8 @@ export function mapApiOrderDetailToWorkspaceOrderDetail(
   const updatedAt = toDate(api.updatedAt ?? api.updated_at ?? createdAt)
   const createdBy = mapCreatedBy(api.createdBy) ?? summaryBase?.createdBy ?? null
   const paymentVerification = mapPaymentVerification(api.paymentVerification)
-  const paymentVerified =
-    Boolean(api.paymentVerified) ||
-    paymentVerification?.verifiedBy !== null ||
-    summaryBase?.paymentVerified === true
+  const verificationApproved = isPaymentVerificationApproved(paymentVerification)
+  const paymentVerified = verificationApproved
   const paymentStatus = derivePaymentStatus(
     api.paymentStatus ?? api.payment_status ?? summaryBase?.paymentStatus,
     paymentVerified,

@@ -225,26 +225,49 @@ function assertContains(fileRel, needle, label = needle) {
     `paymentVerification=${hasPaymentVerif} createdBy=${hasCreatedBy}`)
 }
 
-// ===== O — OrderPaymentSection has 'Validate payment' CTA when unverified manual =====
+// ===== O — OrderPaymentSection has 'Validate payment' CTA when unverified + two status rows =====
 {
   const section = readFile("src/components/orders/details/order-payment-section.tsx")
   const hasValidateBtn = section.includes("Validate payment") &&
-    section.includes("canValidate && needsValidation")
+    section.includes("canValidate")
+  const hasSeparateRows = section.includes('label="Payment status"') &&
+    section.includes('label="Verification"')
+  const usesVerificationApprovedOnly =
+    /verificationApproved\s*=\s*isPaymentVerificationApproved/.test(section)
   const showsVerifiedCard = section.includes("Payment verified") &&
     section.includes("verifier.name")
-  check("O. Payment section CTA appears for unverified manual methods + verified card on success",
-    hasValidateBtn && showsVerifiedCard,
-    `ctaUnverified=${hasValidateBtn} verifiedCard=${showsVerifiedCard}`)
+  check("O. Payment section: Verify-CTA + separate Payment status/Verification rows + verificationApproved-only rule",
+    hasValidateBtn && hasSeparateRows && usesVerificationApprovedOnly && showsVerifiedCard,
+    `cta=${hasValidateBtn} separateRows=${hasSeparateRows} authoratitive=${usesVerificationApprovedOnly} verifiedCard=${showsVerifiedCard}`)
 }
 
-// ===== P — Payment status badge on order list item =====
+// ===== P — OrderListItem badge uses paymentVerification, no 'Verified' label from paid-only =====
 {
   const li = readFile("src/components/orders/order-list-item.tsx")
-  const hasBadge = /paymentBadgeMeta[\s\S]*?Paid|Pending|Unpaid/.test(li)
-  const readsStatus = li.includes("order.paymentStatus") && li.includes("order.paymentVerified")
-  check("P. OrderListItem shows lightweight Paid/Pending/Unpaid badge",
-    hasBadge && readsStatus,
-    `badgeRenderer=${hasBadge} readsFromOrder=${readsStatus}`)
+  const readsVerification = li.includes("order.paymentVerification")
+  const notFromPaymentVerifiedLegacy = !li.includes("order.paymentVerified")
+  const hasPaidNotVerifiedLabel = li.includes("Paid · Not verified")
+  const verifiedLabelOnlyWhenApproved =
+    /verificationApproved\)[\s\S]{0,40}label:\s*"Verified"/.test(li)
+  check("P. OrderListItem badge: uses verification obj not legacy bool; Paid·Not verified label; Verified iff approved",
+    readsVerification && notFromPaymentVerifiedLegacy && hasPaidNotVerifiedLabel && verifiedLabelOnlyWhenApproved,
+    `readsVerif=${readsVerification} noLegacyBool=${notFromPaymentVerifiedLegacy} label=${hasPaidNotVerifiedLabel} approvedOnly=${verifiedLabelOnlyWhenApproved}`)
+}
+
+// ===== PAID-VS-VERIFIED: derivePaymentStatus does NOT shortcircuit to "verified" on legacy boolean =====
+{
+  const orders = readFile("src/services/api/orders.ts")
+  const derive = orders.split("function derivePaymentStatus")[1]?.split("function ")[0] || ""
+  const noLegacyShort =
+    !/paymentVerified\s*===\s*true/.test(derive) &&
+    !/paymentVerification\?\.verifiedBy/.test(derive) &&
+    !/paymentVerification\s*\|\|/.test(derive)
+  const passRawPaid = /rawPaymentStatus\s*===\s*"paid"\s*\)\s*return\s*"paid"/.test(derive)
+  const passRawPartially = /rawPaymentStatus\s*===\s*"partially_paid"\s*\)\s*return\s*"partially_paid"/.test(derive)
+  const hasHelperIsApproved = /export function isPaymentVerificationApproved/.test(orders)
+  check("PAID-VS-VERIFIED. derivePaymentStatus: no legacy-bool shortcircuit, pass paid/partially_paid raw; helper isPaymentVerificationApproved exported",
+    noLegacyShort && passRawPaid && passRawPartially && hasHelperIsApproved,
+    `noLegacyShortcircuit=${noLegacyShort} passPaid=${passRawPaid} passPartially=${passRawPartially} isApprovedHelper=${hasHelperIsApproved}`)
 }
 
 // ===== Q — Demo payment verification seeds present (3 cases) =====

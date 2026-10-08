@@ -22,11 +22,10 @@ import type {
   PaymentStatus,
 } from "@/data/demo-orders"
 import {
-  MANUAL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
 } from "@/data/demo-orders"
 import { useAuth } from "@/hooks/AuthContext"
-import { buildPaymentProofUrl } from "@/services/api/orders"
+import { buildPaymentProofUrl, isPaymentVerificationApproved } from "@/services/api/orders"
 import { USE_BACKEND_API } from "@/services/api/client"
 
 export interface OrderPaymentSectionProps {
@@ -61,50 +60,37 @@ function methodLabel(m: PaymentMethod | string | null | undefined): string {
   return (PAYMENT_METHOD_LABELS as Record<string, string>)[m] ?? String(m)
 }
 
-function statusMeta(
-  paymentStatus: PaymentStatus | null | undefined,
-  verified: boolean | null | undefined,
-  verification: OrderPaymentVerification | null
+function paymentStatusMeta(
+  s: PaymentStatus | null | undefined
 ): { label: string; variant: "default" | "secondary" | "outline" | "destructive"; icon: React.ReactNode } {
-  if (verified || verification?.verifiedBy) {
-    return {
-      label: "Verified",
-      variant: "default",
-      icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-    }
-  }
-  if (verification && !verification.verifiedBy) {
-    return {
-      label: "Pending",
-      variant: "secondary",
-      icon: <Clock className="h-3.5 w-3.5" />,
-    }
-  }
-  const s = paymentStatus
   if (s === "verified") {
-    return {
-      label: "Verified",
-      variant: "default",
-      icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-    }
+    return { label: "Paid", variant: "default", icon: <CheckCircle2 className="h-3.5 w-3.5" /> }
+  }
+  if (s === "paid") {
+    return { label: "Paid", variant: "default", icon: <CheckCircle2 className="h-3.5 w-3.5" /> }
+  }
+  if (s === "partially_paid") {
+    return { label: "Partially paid", variant: "secondary", icon: <Clock className="h-3.5 w-3.5" /> }
   }
   if (s === "pending") {
-    return {
-      label: "Pending",
-      variant: "secondary",
-      icon: <Clock className="h-3.5 w-3.5" />,
-    }
+    return { label: "Pending", variant: "secondary", icon: <Clock className="h-3.5 w-3.5" /> }
   }
-  return {
-    label: "Unpaid",
-    variant: "outline",
-    icon: <AlertCircle className="h-3.5 w-3.5" />,
-  }
+  return { label: "Unpaid", variant: "outline", icon: <AlertCircle className="h-3.5 w-3.5" /> }
 }
 
-function isManualMethod(m: PaymentMethod | string | null | undefined): boolean {
-  if (!m) return true
-  return MANUAL_PAYMENT_METHODS.includes(m as PaymentMethod)
+function verificationMeta(
+  verification: OrderPaymentVerification | null
+): { label: "Verified" | "Not verified" | "Pending"; variant: "default" | "secondary" | "outline"; icon: React.ReactNode } {
+  if (isPaymentVerificationApproved(verification)) {
+    return { label: "Verified", variant: "default", icon: <ShieldCheck className="h-3.5 w-3.5" /> }
+  }
+  if (verification) {
+    const s = String(verification.status ?? "").toLowerCase()
+    if (s === "pending" || s === "submitted" || s === "review") {
+      return { label: "Pending", variant: "secondary", icon: <Clock className="h-3.5 w-3.5" /> }
+    }
+  }
+  return { label: "Not verified", variant: "outline", icon: <AlertCircle className="h-3.5 w-3.5" /> }
 }
 
 function Row({ label, value, icon, accent }: { label: string; value: React.ReactNode; icon?: React.ReactNode; accent?: boolean }) {
@@ -138,9 +124,10 @@ export function OrderPaymentSection({
 }: OrderPaymentSectionProps) {
   const auth = useAuth()
   const currentStaffName = auth.user?.name ?? auth.backendUser?.fullName ?? "Staff"
-  const verification = order.paymentVerification
-  const verified = Boolean(order.paymentVerified) || Boolean(verification?.verifiedBy)
-  const meta = statusMeta(order.paymentStatus, order.paymentVerified, verification)
+  const verification = order.paymentVerification ?? null
+  const verificationApproved = isPaymentVerificationApproved(verification)
+  const payStatus = paymentStatusMeta(order.paymentStatus)
+  const verStatus = verificationMeta(verification)
   const methodFromVerif = verification?.paymentMethod
   const method = methodFromVerif ?? order.paymentMethod ?? null
   const creator = order.createdBy
@@ -150,8 +137,8 @@ export function OrderPaymentSection({
   const reference = verification?.reference ?? null
   const proof = verification?.proof ?? null
   const note = verification?.note ?? null
-  const needsValidation = !verified && isManualMethod(method)
-  const canValidate = !verified
+  const canValidate = !verificationApproved
+  const methodForCopy = method || "cash"
 
   const proofDownloadUrl = React.useMemo((): string | null => {
     if (!proof) return null
@@ -177,19 +164,40 @@ export function OrderPaymentSection({
           <CreditCard className="h-3.5 w-3.5" />
         </div>
         <h3 className="text-sm font-semibold">Payment</h3>
-        <Badge variant={meta.variant} className="ml-auto shrink-0">
+        <Badge variant={payStatus.variant} className="ml-auto shrink-0">
           <span className="inline-flex items-center gap-1">
-            {meta.icon}
-            {meta.label}
+            {payStatus.icon}
+            {payStatus.label}
           </span>
         </Badge>
       </div>
       <div className="space-y-0 p-4 sm:p-6">
         <div className="space-y-0 divide-y divide-sidebar-border/60">
           <Row
+            label="Payment status"
+            value={
+              <Badge variant={payStatus.variant}>
+                <span className="inline-flex items-center gap-1">
+                  {payStatus.icon}
+                  {payStatus.label}
+                </span>
+              </Badge>
+            }
+          />
+          <Row
+            label="Verification"
+            value={
+              <Badge variant={verStatus.variant} className="!text-[11px]">
+                <span className="inline-flex items-center gap-1">
+                  {verStatus.icon}
+                  {verStatus.label}
+                </span>
+              </Badge>
+            }
+          />
+          <Row
             label="Order total"
             value={formatAmount(orderTotal)}
-            accent={!verified}
           />
           <Row
             label="Payment method"
@@ -204,7 +212,7 @@ export function OrderPaymentSection({
             <Row
               label="Paid amount"
               value={formatAmount(amountReceived, verification?.currency ?? "QAR")}
-              accent={verified}
+              accent={verificationApproved}
             />
           ) : null}
           {reference ? (
@@ -236,7 +244,7 @@ export function OrderPaymentSection({
           <Row
             label="Verified by"
             value={
-              verified && verifier ? (
+              verificationApproved && verifier ? (
                 <span className="inline-flex items-center gap-1.5 text-primary">
                   <ShieldCheck className="h-3 w-3" />
                   {verifier.name}
@@ -249,7 +257,7 @@ export function OrderPaymentSection({
           <Row
             label="Verified at"
             value={
-              <span className={cn("text-xs", verified ? "text-sidebar-foreground/80" : "text-sidebar-foreground/40")}>
+              <span className={cn("text-xs", verificationApproved ? "text-sidebar-foreground/80" : "text-sidebar-foreground/40")}>
                 {verifiedAt ? formatDateLong(verifiedAt) : "—"}
               </span>
             }
@@ -282,7 +290,7 @@ export function OrderPaymentSection({
           ) : null}
         </div>
 
-        {verified && verifier ? (
+        {verificationApproved && verifier ? (
           <div className="mt-4 flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-xs">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
@@ -290,7 +298,7 @@ export function OrderPaymentSection({
               <span className="text-sidebar-foreground/60"> · {verifier.name}</span>
             </div>
           </div>
-        ) : canValidate && needsValidation ? (
+        ) : canValidate ? (
           <div className="mt-4">
             <Button
               type="button"
@@ -301,7 +309,7 @@ export function OrderPaymentSection({
               Validate payment
             </Button>
             <p className="mt-2 text-[11px] text-sidebar-foreground/50 leading-relaxed">
-              Manual payment ({methodLabel(method || "cash")}). Staff confirmation and
+              Manual payment ({methodLabel(method || methodForCopy)}). Staff confirmation and
               personal password are required before this payment is marked verified.
               Validated as:{" "}
               <span className="font-medium text-sidebar-foreground/80">
@@ -309,18 +317,6 @@ export function OrderPaymentSection({
               </span>
               .
             </p>
-          </div>
-        ) : canValidate ? (
-          <div className="mt-4">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={onValidate}
-              className="w-full h-9 text-xs"
-            >
-              <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-              Add payment details
-            </Button>
           </div>
         ) : null}
       </div>

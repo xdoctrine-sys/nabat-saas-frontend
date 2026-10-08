@@ -8,6 +8,7 @@ import {
   openBackendInvoiceInNewTab,
 } from "@/services/api/invoice-settings"
 import { USE_BACKEND_API } from "@/services/api/client"
+import { isPaymentVerificationApproved } from "@/services/api/orders"
 import { FileText, Download, CheckCircle2, Clock, AlertCircle } from "lucide-react"
 
 const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "destructive"> = {
@@ -20,24 +21,35 @@ const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "
   Cancelled: "destructive",
 }
 
-function paymentBadgeMeta(paymentStatus: PaymentStatus | null | undefined, verified: boolean | null | undefined): {
+function paymentBadgeMeta(
+  paymentStatus: PaymentStatus | null | undefined,
+  verification: DemoOrder["paymentVerification"]
+): {
   label: string
   variant: "default" | "secondary" | "outline" | "destructive"
   icon: React.ReactNode
 } | null {
-  if (verified) {
+  const s = paymentStatus
+  const verificationApproved = isPaymentVerificationApproved(verification)
+  if (verificationApproved) {
     return {
-      label: "Paid",
+      label: "Verified",
       variant: "default",
       icon: <CheckCircle2 className="h-2.5 w-2.5" />,
     }
   }
-  const s = paymentStatus
-  if (s === "verified") {
+  if (s === "verified" || s === "paid") {
     return {
-      label: "Paid",
-      variant: "default",
-      icon: <CheckCircle2 className="h-2.5 w-2.5" />,
+      label: "Paid · Not verified",
+      variant: "secondary",
+      icon: <Clock className="h-2.5 w-2.5" />,
+    }
+  }
+  if (s === "partially_paid") {
+    return {
+      label: "Partially paid",
+      variant: "secondary",
+      icon: <Clock className="h-2.5 w-2.5" />,
     }
   }
   if (s === "pending") {
@@ -47,7 +59,7 @@ function paymentBadgeMeta(paymentStatus: PaymentStatus | null | undefined, verif
       icon: <Clock className="h-2.5 w-2.5" />,
     }
   }
-  if (s === "unpaid") {
+  if (s === "unpaid" || s == null) {
     return {
       label: "Unpaid",
       variant: "outline",
@@ -130,7 +142,7 @@ export function OrderListItem({ order, selected, onSelect }: OrderListItemProps)
               {order.itemsCount} items · QAR {order.total}
             </span>
             {(() => {
-              const p = paymentBadgeMeta(order.paymentStatus, order.paymentVerified)
+              const p = paymentBadgeMeta(order.paymentStatus, order.paymentVerification)
               if (!p) return null
               return (
                 <Badge

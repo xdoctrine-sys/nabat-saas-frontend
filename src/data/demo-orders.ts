@@ -36,7 +36,12 @@ export interface OrderCreatedBy {
   name: string
 }
 
-export type PaymentStatus = "unpaid" | "pending" | "verified"
+export type PaymentStatus =
+  | "unpaid"
+  | "pending"
+  | "partially_paid"
+  | "paid"
+  | "verified"
 
 export interface OrderPaymentVerification {
   id: string
@@ -62,10 +67,30 @@ export interface DemoOrder {
   status: OrderStatus
   createdAt: Date
   updatedAt?: Date
+  whatsappConversationId?: string | null
+  whatsappConversationStatus?: "open" | "expired" | "closed" | null
+  deliveryId?: string | null
   paymentStatus?: PaymentStatus | null
   paymentVerified?: boolean | null
   paymentVerifiedAt?: Date | null
   paymentVerifiedBy?: PaymentVerifier | null
+  paymentVerification?:
+    | (Pick<
+        OrderPaymentVerification,
+        | "id"
+        | "status"
+        | "paymentMethod"
+        | "amountReceived"
+        | "reference"
+        | "verifiedBy"
+        | "verifiedAt"
+        | "proof"
+        | "createdAt"
+      > & {
+        note?: string | null
+        currency?: string | null
+      })
+    | null
   createdBy?: OrderCreatedBy | null
   paymentMethod?: PaymentMethod | null
 }
@@ -145,9 +170,32 @@ export function buildDemoOrders(baseDate: Date = new Date()): DemoOrder[] {
 
   // Chat ↔ Delivery ↔ Conversation explicit IDs.
   // Pattern: conv by customer name index → conv-khalid / conv-fatima / conv-mohammed ...
+  const convIds: (string | null)[] = [
+    "conv-khalid",    // Khalid → NB-1056 (order-1)
+    "conv-fatima",    // Fatima → NB-9930 (order-2) dlv-9930
+    "conv-mohammed",  // Mohammed (no order yet)
+    "conv-noor",      // Noor
+    "conv-sara",      // Sara → Ali Mansour already conv-ali? No index flip.
+    "conv-ali",       // Ali Mansour conv-ali closed
+    "conv-maryam",    // Maryam (no order) — skipped since index 6 Layla; she's conv-maryam below.
+    "conv-hamad",     // Hamad — NB-1052 order-8? Let's fix: below explicit object map.
+    null,             // Amira order-9
+    null,             // Tariq order-10
+    null,             // Reem order-11
+    null,             // Youssef order-12  — but we want Hamad conv for index 7 = Youssef Nouri no change.
+  ]
+  const explicitConversations: Record<string, { conversationId: string; status: any; deliveryId?: string }> = {
+    "NB-1056": { conversationId: "conv-khalid", status: "open", deliveryId: "dlv-1056" },
+    "NB-9930": { conversationId: "conv-fatima", status: "open", deliveryId: "dlv-9930" },
+    "NB-8821": { conversationId: "conv-ali", status: "closed", deliveryId: "dlv-8821" },
+    "NB-7701": { conversationId: "conv-sara", status: "open", deliveryId: "dlv-7701" },
+    "NB-6612": { conversationId: "conv-hamad", status: "open", deliveryId: "dlv-6612" },
+  }
+
   return customers.map((c, i) => {
     const [daysAgo, h, m] = schedule[i]
     const orderNumber = `NB-${1045 + i}`
+    const info = explicitConversations[orderNumber] ?? null
     const creator = (() => {
       const staffPool: OrderCreatedBy[] = [
         { id: "staff-sarah", name: "Sarah" },
@@ -165,6 +213,9 @@ export function buildDemoOrders(baseDate: Date = new Date()): DemoOrder[] {
       itemsCount: items[i],
       status: statusCycle[i],
       createdAt: shiftDays(baseDate, daysAgo, h, m),
+      whatsappConversationId: info?.conversationId ?? convIds[i] ?? null,
+      whatsappConversationStatus: info?.status ?? null,
+      deliveryId: info?.deliveryId ?? null,
       createdBy: creator,
       paymentStatus: "unpaid" as PaymentStatus,
       paymentVerified: false,
