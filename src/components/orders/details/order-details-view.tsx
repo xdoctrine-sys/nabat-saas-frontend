@@ -901,7 +901,7 @@ export function OrderDetailsView({
 
   const view = (
     <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden bg-background">
-      <div className="grid min-h-0 flex-1 w-full overflow-hidden grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="grid min-h-0 flex-1 w-full overflow-hidden grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] hidden md:grid">
         <div className={cn("min-h-0 min-w-0 flex flex-col overflow-hidden xl:border-r border-sidebar-border", sidebarThemeOverride)}>
           <div className="shrink-0 border-b border-sidebar-border px-4 py-4 sm:px-5 sm:py-5 xl:px-6 xl:py-5">
             <OrderDetailsHeader
@@ -1008,7 +1008,7 @@ export function OrderDetailsView({
       </div>
 
       {isMobile && (
-        <div className="flex flex-col border-t border-border md:hidden">
+        <div className="flex flex-col border-t border-border md:hidden flex-1 min-h-0">
           <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
             <button
               type="button"
@@ -1042,7 +1042,7 @@ export function OrderDetailsView({
               </button>
             ))}
           </div>
-          <div className="min-h-0 flex-1 md:hidden">
+          <div className="min-h-0 flex-1 md:hidden overflow-y-auto">
             {mobileTab === "details" ? (
               <div className={cn("md:hidden flex flex-col gap-0 divide-y divide-sidebar-border", sidebarThemeOverride)}>
                 <div className="shrink-0 border-b border-sidebar-border px-4 py-4 sm:px-5">
@@ -1134,7 +1134,7 @@ export function OrderDetailsView({
                 </div>
               </div>
             ) : (
-              <div className="md:hidden h-[65vh]">
+              <div className="md:hidden h-full min-h-0">
                 <OrderActivity
                   events={initialActivity}
                   filter={filter}
