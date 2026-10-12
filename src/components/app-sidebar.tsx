@@ -24,6 +24,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { useAuth } from "@/hooks/AuthContext"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useLocation, useNavigate } from "react-router-dom"
 import { RecentOrdersSidebar } from "@/components/orders/recent-orders"
 import { DeliveriesSidebar } from "@/components/delivery/deliveries-sidebar"
@@ -56,6 +57,7 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
   const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+  const isMobile = useIsMobile()
 
   const chatSelectedId = React.useMemo<string | null>(() => {
     const m = location.pathname.match(/^\/chat\/([^?#/]+)/)
@@ -151,7 +153,10 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
 
       {showSecondarySidebar ? (
         <Sidebar collapsible="none" className={
-          "hidden flex-1 md:flex transition-[width,opacity] duration-150 ease-linear " +
+          (isMobile && !location.pathname.startsWith("/chat") && !location.pathname.startsWith("/delivery")
+            ? "!hidden md:!flex "
+            : "") +
+          "flex-1 transition-[width,opacity] duration-150 ease-linear min-w-0 border-l " +
           (location.pathname.startsWith("/chat")
             ? "min-w-[300px] md:min-w-[320px] !w-auto"
             : "!w-auto")

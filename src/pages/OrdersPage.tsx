@@ -1,6 +1,9 @@
 import { OrderDetailsView } from "@/components/orders/details/order-details-view"
+import { RecentOrders } from "@/components/orders/recent-orders"
 import { HomePage } from "@/pages/HomePage"
 import { useOrdersWorkspace } from "@/contexts/orders-workspace"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { cn } from "@/lib/utils"
 import type { DemoOrderDetail } from "@/data/demo-order-details"
 import type { OrderActivityEvent } from "@/data/demo-order-details"
 import * as React from "react"
@@ -12,6 +15,7 @@ import { useParams, Link } from "react-router-dom"
 function OrdersWorkspaceContent() {
   const workspace = useOrdersWorkspace()
   const { orderId } = useParams<{ orderId?: string }>()
+  const isMobile = useIsMobile()
   const {
     orders,
     selectedOrderId,
@@ -35,6 +39,7 @@ function OrdersWorkspaceContent() {
 
   const effectiveSelectedId = selectedOrderId ?? orderId ?? null
   const selected = effectiveSelectedId ? orders.get(effectiveSelectedId) ?? null : null
+  const hasDetail = !!effectiveSelectedId
 
   const shouldShowNotFound = React.useMemo(() => {
     if (!effectiveSelectedId) return false
@@ -50,53 +55,64 @@ function OrdersWorkspaceContent() {
     return false
   }, [effectiveSelectedId, selected])
 
-  if (!effectiveSelectedId) {
+  const detailContent = React.useMemo(() => {
+    if (!hasDetail) return null
+    if (shouldShowNotFound) {
+      return <OrderNotFoundPanel orderId={effectiveSelectedId} onBack={clearSelection} />
+    }
+    if (!selected) {
+      return (
+        <div className="h-full min-h-0 w-full">
+          <HomePage compact />
+        </div>
+      )
+    }
+    const isLoading = !!selected.loading
+    const errorMsg = selected.error ?? null
     return (
-      <div className="h-full min-h-0 w-full">
-        <HomePage compact />
+      <div className="relative flex h-full min-h-0 w-full flex-col">
+        {isLoading && (
+          <div className="pointer-events-none absolute inset-0 z-20 bg-background/40 backdrop-blur-[1px] flex items-start justify-center pt-6">
+            <div className="flex items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Loading order details…</span>
+            </div>
+          </div>
+        )}
+        {errorMsg && !isLoading ? (
+          <OrderDetailErrorPanel
+            message={errorMsg}
+            onRetry={() => retryLoad(selected.detail.id)}
+          />
+        ) : (
+          <OrderDetailsViewDirect
+            loading={isLoading}
+            detail={selected.detail}
+            activity={selected.activity}
+            onUpdate={(updater) => updateOrder(selected.detail.id, updater)}
+            onPushActivity={(evt) => pushActivity(selected.detail.id, evt)}
+          />
+        )}
       </div>
     )
-  }
-
-  if (shouldShowNotFound) {
-    return <OrderNotFoundPanel orderId={effectiveSelectedId} onBack={clearSelection} />
-  }
-
-  if (!selected) {
-    return (
-      <div className="h-full min-h-0 w-full">
-        <HomePage compact />
-      </div>
-    )
-  }
-
-  const isLoading = !!selected.loading
-  const errorMsg = selected.error ?? null
+  }, [hasDetail, shouldShowNotFound, selected, effectiveSelectedId, clearSelection, retryLoad, updateOrder, pushActivity])
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col">
-      {isLoading && (
-        <div className="pointer-events-none absolute inset-0 z-20 bg-background/40 backdrop-blur-[1px] flex items-start justify-center pt-6">
-          <div className="flex items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Loading order details…</span>
+      {/* Mobile list: kept mounted so search/filters survive list -> detail -> back; hidden when a detail is open */}
+      <div className={cn("flex-1 min-h-0 w-full", isMobile && !hasDetail ? "flex" : "hidden")}>
+        <RecentOrders />
+      </div>
+      {/* Detail / desktop workspace */}
+      <div className={cn("min-h-0 flex-1", (!isMobile || hasDetail) ? "flex flex-col" : "hidden")}>
+        {hasDetail ? (
+          detailContent
+        ) : (
+          <div className="hidden md:flex h-full min-h-0 w-full flex-col">
+            <HomePage compact />
           </div>
-        </div>
-      )}
-      {errorMsg && !isLoading ? (
-        <OrderDetailErrorPanel
-          message={errorMsg}
-          onRetry={() => retryLoad(selected.detail.id)}
-        />
-      ) : (
-        <OrderDetailsViewDirect
-          loading={isLoading}
-          detail={selected.detail}
-          activity={selected.activity}
-          onUpdate={(updater) => updateOrder(selected.detail.id, updater)}
-          onPushActivity={(evt) => pushActivity(selected.detail.id, evt)}
-        />
-      )}
+        )}
+      </div>
     </div>
   )
 }

@@ -38,6 +38,7 @@ import type { DemoProduct, ProductCategory } from "@/data/demo-products"
 import type { OrderNote, CurrentUser, NoteType, StaffRole } from "@/lib/order-note-permissions"
 import { NOTE_TYPE_LABELS, STAFF_ROLE_LABELS } from "@/lib/order-note-permissions"
 import * as React from "react"
+import { useNavigate } from "react-router-dom"
 import { USE_BACKEND_API } from "@/services/api/client"
 import {
   buildBackendOrderInvoiceUrl,
@@ -169,6 +170,7 @@ export function OrderDetailsView({
   className,
 }: OrderDetailsViewProps) {
   const isMobile = useIsMobile()
+  const navigate = useNavigate()
   const [editing, setEditing] = React.useState(false)
   const [busy, setBusy] = React.useState<{
     print?: boolean
@@ -1007,6 +1009,16 @@ export function OrderDetailsView({
 
       {isMobile && (
         <div className="flex flex-col border-t border-border md:hidden">
+          <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+            <button
+              type="button"
+              onClick={() => navigate("/orders")}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium text-foreground/80 transition hover:bg-muted hover:text-foreground"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+              Orders
+            </button>
+          </div>
           <div
             role="tablist"
             className="grid grid-cols-2 border-b border-border bg-background"
