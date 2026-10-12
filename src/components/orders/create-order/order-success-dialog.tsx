@@ -52,7 +52,7 @@ export function OrderSuccessDialog({
         <DialogPrimitive.Content
           aria-describedby={order ? `success-desc-${order.orderNumber}` : undefined}
           className={cn(
-            "fixed top-1/2 left-1/2 !z-[80] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-background p-6 text-sm text-foreground ring-1 ring-border shadow-2xl duration-100 outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "fixed top-1/2 left-1/2 !z-[80] grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-background p-4 text-sm text-foreground ring-1 ring-border shadow-2xl duration-100 outline-none pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md sm:p-6 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           )}
         >
           {order ? (
@@ -89,19 +89,19 @@ export function OrderSuccessDialog({
                     {formatOrderDate(order.createdAt)}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2">
-                  <dt className="text-xs font-medium text-muted-foreground">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2">
+                  <dt className="shrink-0 text-xs font-medium text-muted-foreground">
                     Customer
                   </dt>
-                  <dd className="text-sm font-medium text-foreground">
+                  <dd className="min-w-0 break-words text-right text-sm font-medium text-foreground">
                     {order.customerName}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2">
-                  <dt className="text-xs font-medium text-muted-foreground">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2">
+                  <dt className="shrink-0 text-xs font-medium text-muted-foreground">
                     Mobile
                   </dt>
-                  <dd className="text-sm tabular-nums text-foreground">
+                  <dd className="min-w-0 break-words text-right text-sm tabular-nums text-foreground">
                     {order.mobileNumber}
                   </dd>
                 </div>

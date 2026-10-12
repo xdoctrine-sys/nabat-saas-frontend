@@ -25,6 +25,7 @@ export interface InvoiceLineItem {
 }
 
 export interface CreatedOrder {
+  id?: string
   orderNumber: string
   customerName: string
   mobileNumber: string

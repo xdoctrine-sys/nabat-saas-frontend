@@ -218,6 +218,7 @@ export function CheckoutPanel({
             }
           })
           createdOrder = {
+            id: backendResult.orderId,
             orderNumber:
               backendResult.orderNumber ||
               summaryOrder?.orderNumber ||
