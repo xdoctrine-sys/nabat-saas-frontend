@@ -460,7 +460,7 @@ export function PosView({
         variant="default"
         size="lg"
         onClick={() => setDrawerOpen(true)}
-        className="fixed bottom-5 right-5 z-40 lg:hidden inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.35)] ring-1 ring-primary/20"
+        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-5 z-40 lg:hidden inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.35)] ring-1 ring-primary/20"
       >
         <ShoppingCart className="h-5 w-5" />
         <span className="font-semibold">Cart</span>

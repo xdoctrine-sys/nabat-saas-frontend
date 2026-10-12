@@ -120,11 +120,10 @@ export function AppSidebar({ showSecondarySidebar = true, ...props }: AppSidebar
                         tooltip={{ children: item.title, hidden: false }}
                         onClick={() => handleClick(item)}
                         isActive={!item.disabled && (
-                          item.url === "/settings"
-                            ? location.pathname.startsWith(item.url)
-                            : item.url === "/chat"
-                              ? location.pathname.startsWith(item.url)
-                              : location.pathname === item.url
+                          item.url === "/"
+                            ? location.pathname === "/"
+                            : location.pathname === item.url ||
+                              location.pathname.startsWith(item.url + "/")
                         )}
                         disabled={item.disabled}
                         className="px-2.5 md:px-2 disabled:opacity-50 disabled:cursor-not-allowed"
