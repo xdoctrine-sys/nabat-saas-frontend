@@ -37,7 +37,14 @@ function OrdersWorkspaceContent() {
     selectOrderById(orderId, false)
   }, [orderId, selectedOrderId, selectOrderById])
 
-  const effectiveSelectedId = selectedOrderId ?? orderId ?? null
+  React.useEffect(() => {
+    if (!isMobile) return
+    if (orderId) return
+    if (!selectedOrderId) return
+    clearSelection()
+  }, [isMobile, orderId, selectedOrderId, clearSelection])
+
+  const effectiveSelectedId = isMobile ? (orderId ?? null) : (selectedOrderId ?? orderId ?? null)
   const selected = effectiveSelectedId ? orders.get(effectiveSelectedId) ?? null : null
   const hasDetail = !!effectiveSelectedId
 
