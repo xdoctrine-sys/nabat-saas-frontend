@@ -54,6 +54,7 @@ export type ActivityEventType =
   | "invoice_generated"
   | "invoice_printed"
   | "invoice_downloaded"
+  | "invoice_sent"
   | "invoice_shared"
   | "order_cancelled"
   | "order_completed"
@@ -139,6 +140,7 @@ export const ACTIVITY_FILTER_CATEGORIES: Array<{
       "invoice_generated",
       "invoice_printed",
       "invoice_downloaded",
+      "invoice_sent",
       "invoice_shared",
     ],
   },

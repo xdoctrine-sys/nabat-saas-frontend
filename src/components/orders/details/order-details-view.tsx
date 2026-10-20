@@ -9,6 +9,7 @@ import { OrderNotesSection } from "@/components/orders/details/order-notes-secti
 import { OrderItemsSection } from "@/components/orders/details/order-items-section"
 import { OrderSummarySection } from "@/components/orders/details/order-summary-section"
 import { OrderInvoiceSection } from "@/components/orders/details/order-invoice-section"
+import { SendInvoiceDialog } from "@/components/orders/details/send-invoice-dialog"
 import { OrderActivity } from "@/components/orders/details/order-activity"
 import { AddProductDialog } from "@/components/orders/details/add-product-dialog"
 import { ChangeAddonDialog } from "@/components/orders/details/change-addon-dialog"
@@ -22,9 +23,9 @@ import type {
   ActivityFilterCategory,
   ActivityActor,
 } from "@/data/demo-order-details"
-import type { OrderStatus, OrderPaymentVerification } from "@/data/demo-orders"
+import type { OrderStatus, OrderPaymentVerification, PaymentStatus } from "@/data/demo-orders"
 import type { DeliveryAddress } from "@/services/demo-orders-create"
-import type { VerifyPaymentResult } from "@/services/api/orders"
+import type { VerifyPaymentResult, SendInvoiceResult } from "@/services/api/orders"
 import { PAYMENT_METHOD_LABELS } from "@/data/demo-orders"
 // Exigence #4: jsPDF / generateInvoicePdf local frontend generator remplacé par backend PDF officiel.
 import {
@@ -205,13 +206,31 @@ export function OrderDetailsView({
   )
 
   const [paymentVerifyOpen, setPaymentVerifyOpen] = React.useState(false)
+  const [sendInvoiceOpen, setSendInvoiceOpen] = React.useState(false)
+  // Set when payment verification succeeds; the Send Invoice dialog is opened
+  // only after the verification dialog has fully closed (no overlapping dialogs).
+  const openSendInvoiceAfterVerifyRef = React.useRef(false)
+
+  React.useEffect(() => {
+    if (!paymentVerifyOpen && openSendInvoiceAfterVerifyRef.current) {
+      openSendInvoiceAfterVerifyRef.current = false
+      setSendInvoiceOpen(true)
+    }
+  }, [paymentVerifyOpen])
+
   const handlePaymentVerified = React.useCallback((res: VerifyPaymentResult) => {
     const v = res.verification
     if (!v) return
     onUpdate((draft) => {
       draft.paymentVerification = v as OrderPaymentVerification
       draft.paymentVerified = true
-      draft.paymentStatus = "verified"
+      // PAID != PAYMENT VERIFIED. Only adopt a canonical financial status when
+      // the backend actually returns one; never derive it from verification.
+      // When the response has no paymentStatus, leave the existing financial
+      // status unchanged until authoritative backend data provides a new value.
+      if (res.paymentStatus) {
+        draft.paymentStatus = res.paymentStatus
+      }
       draft.paymentMethod = v.paymentMethod
       draft.paymentVerifiedBy = v.verifiedBy
       draft.paymentVerifiedAt = v.verifiedAt
@@ -232,7 +251,35 @@ export function OrderDetailsView({
         },
       })
     } catch { /* ignore */ }
+    // §7 — after a successful verification, automatically OPEN the Send Invoice
+    // flow. The staff still chooses the destination and clicks Send Invoice.
+    openSendInvoiceAfterVerifyRef.current = true
   }, [onUpdate, push])
+
+  const handleInvoiceSent = React.useCallback((res: SendInvoiceResult) => {
+    // Reconcile the invoice payment badge from the backend-authoritative status.
+    if (res.paymentStatus) {
+      const status = res.paymentStatus as PaymentStatus
+      onUpdate((draft) => {
+        draft.paymentStatus = status
+      })
+    }
+    try {
+      push({
+        type: "invoice_sent",
+        title: "Invoice sent",
+        description: res.maskedPhone
+          ? `Invoice ${order.orderNumber} sent to ${res.maskedPhone}`
+          : `Invoice ${order.orderNumber} sent`,
+        actor: CURRENT_ACTOR,
+        metadata: {
+          invoiceNumber: order.orderNumber,
+          destination: res.destination ?? null,
+          maskedPhone: res.maskedPhone ?? null,
+        },
+      })
+    } catch { /* ignore */ }
+  }, [onUpdate, push, order.orderNumber])
 
   // Live notes state (mutable independently of Edit Mode)
   const [liveNotes, setLiveNotes] = React.useState<OrderNote[]>(() =>
@@ -250,6 +297,8 @@ export function OrderDetailsView({
     cached.current = null
     setAddProductOpen(false)
     setChangeAddonTarget(null)
+    setSendInvoiceOpen(false)
+    openSendInvoiceAfterVerifyRef.current = false
   }, [order.id])
 
   const liveSnapshot = React.useMemo<Snapshot>(() => {
@@ -981,8 +1030,10 @@ export function OrderDetailsView({
               />
               <OrderInvoiceSection
                 orderNumber={order.orderNumber}
+                paymentStatus={order.paymentStatus}
                 onPrint={handlePrint}
                 onDownload={handleDownload}
+                onSend={() => setSendInvoiceOpen(true)}
                 onShare={handleShare}
                 busyPrint={busy.print}
                 busyDownload={busy.download}
@@ -1122,8 +1173,10 @@ export function OrderDetailsView({
                   />
                   <OrderInvoiceSection
                     orderNumber={order.orderNumber}
+                    paymentStatus={order.paymentStatus}
                     onPrint={handlePrint}
                     onDownload={handleDownload}
+                    onSend={() => setSendInvoiceOpen(true)}
                     onShare={handleShare}
                     busyPrint={busy.print}
                     busyDownload={busy.download}
@@ -1169,6 +1222,15 @@ export function OrderDetailsView({
         order={order}
         orderTotal={displayTotals.total}
         onSuccess={handlePaymentVerified}
+      />
+      <SendInvoiceDialog
+        open={sendInvoiceOpen}
+        onOpenChange={setSendInvoiceOpen}
+        orderId={order.id}
+        orderNumber={order.orderNumber}
+        paymentStatus={order.paymentStatus}
+        orderPhone={order.mobileNumber || order.customerPhone || ""}
+        onSent={handleInvoiceSent}
       />
     </div>
   )

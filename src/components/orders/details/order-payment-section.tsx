@@ -60,7 +60,7 @@ function methodLabel(m: PaymentMethod | string | null | undefined): string {
   return (PAYMENT_METHOD_LABELS as Record<string, string>)[m] ?? String(m)
 }
 
-function paymentStatusMeta(
+export function paymentStatusMeta(
   s: PaymentStatus | null | undefined
 ): { label: string; variant: "default" | "secondary" | "outline" | "destructive"; icon: React.ReactNode } {
   if (s === "verified") {

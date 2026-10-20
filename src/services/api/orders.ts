@@ -485,6 +485,12 @@ export interface VerifyPaymentInput {
 export interface VerifyPaymentResult {
   ok: boolean
   verification: OrderPaymentVerification | null
+  /**
+   * Canonical payment status returned by the backend, when the verification
+   * response includes it. Used to reconcile the order without inventing a
+   * local status. `undefined` when the backend did not include one.
+   */
+  paymentStatus?: PaymentStatus | null
   error?: {
     code: string
     message: string
@@ -557,6 +563,7 @@ export async function verifyOrderPayment(
   }
 
   let verification: OrderPaymentVerification | null = null
+  let paymentStatus: PaymentStatus | null | undefined
   try {
     if (respRaw && typeof respRaw === "object") {
       const anyResp = respRaw as Record<string, unknown>
@@ -566,11 +573,41 @@ export async function verifyOrderPayment(
         (anyResp.data as ApiOrderPaymentVerification) ??
         (respRaw as unknown as ApiOrderPaymentVerification)
       verification = mapPaymentVerification(candidate)
+      const rawStatus = readBackendPaymentStatus(anyResp)
+      if (rawStatus !== undefined) {
+        paymentStatus = derivePaymentStatus(rawStatus, null, null)
+      }
     }
   } catch (_) {
     verification = null
   }
-  return { ok: true, verification }
+  return { ok: true, verification, paymentStatus }
+}
+
+/**
+ * Read the canonical payment status from a raw backend response object,
+ * checking common nesting/shape variants. Returns `undefined` when the
+ * backend did not expose one (so callers can avoid inventing a local value).
+ */
+function readBackendPaymentStatus(body: Record<string, unknown>): string | undefined {
+  const nested =
+    body.order && typeof body.order === "object"
+      ? (body.order as Record<string, unknown>)
+      : null
+  const candidates: unknown[] = [
+    body.paymentStatus,
+    body.payment_status,
+    nested?.paymentStatus,
+    nested?.payment_status,
+  ]
+  if (body.data && typeof body.data === "object") {
+    const d = body.data as Record<string, unknown>
+    candidates.push(d.paymentStatus, d.payment_status)
+  }
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) return c.trim()
+  }
+  return undefined
 }
 
 function extractPaymentErrorCode(body: unknown, status: number | null): string {
@@ -602,6 +639,177 @@ function extractPaymentErrorCode(body: unknown, status: number | null): string {
   if (status === 403) return "PERMISSION_DENIED"
   if (status === 404) return "ORDER_NOT_FOUND"
   return "UNKNOWN"
+}
+
+export type SendInvoiceDestination = "order" | "custom"
+
+export interface SendInvoiceInput {
+  orderId: string
+  destination: SendInvoiceDestination
+  /** Required when destination === "custom". Ignored for "order". */
+  phone?: string | null
+}
+
+export interface SendInvoiceResult {
+  ok: boolean
+  orderId: string | null
+  orderNumber: string | null
+  destination: SendInvoiceDestination | string | null
+  /** Backend-masked destination, e.g. "+974 **** 1234". */
+  maskedPhone: string | null
+  /** Canonical payment status returned by the backend, if present. */
+  paymentStatus: PaymentStatus | null
+  sentAt: Date | null
+  sentBy: string | null
+}
+
+export class SendInvoiceError extends Error {
+  readonly code: string
+  readonly status: number
+  readonly rawBody: unknown
+  readonly uncertain: boolean
+  constructor(
+    code: string,
+    message: string,
+    status: number,
+    rawBody?: unknown,
+    uncertain = false
+  ) {
+    super(message)
+    this.name = "SendInvoiceError"
+    this.code = code
+    this.status = status
+    this.rawBody = rawBody
+    this.uncertain = uncertain
+  }
+}
+
+function extractSendInvoiceErrorCode(body: unknown, status: number): string {
+  if (!body || typeof body !== "object") {
+    if (status === 403) return "PERMISSION_DENIED"
+    if (status === 404) return "ORDER_NOT_FOUND"
+    if (status === 400) return "INVALID_REQUEST"
+    if (status === 0) return "NETWORK_ERROR"
+    return "UNKNOWN"
+  }
+  const o = body as Record<string, unknown>
+  const candidates: unknown[] = [o.code, (o.error as any)?.code, (o.detail as any)?.code, o.detail]
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue
+    const upper = raw.toUpperCase()
+    if (upper.includes("PHONE") && (upper.includes("INVALID") || upper.includes("MALFORMED")))
+      return "INVALID_PHONE"
+    if (upper.includes("INVALID_PHONE") || upper.includes("PHONE_INVALID")) return "INVALID_PHONE"
+    if (upper.includes("NOT_FOUND")) return "ORDER_NOT_FOUND"
+    if (upper.includes("PERMISSION") || upper.includes("FORBIDDEN")) return "PERMISSION_DENIED"
+    if (upper.includes("INVALID") || upper.includes("REQUIRED") || upper.includes("BAD_REQUEST"))
+      return "INVALID_REQUEST"
+  }
+  if (status === 403) return "PERMISSION_DENIED"
+  if (status === 404) return "ORDER_NOT_FOUND"
+  if (status === 400) return "INVALID_REQUEST"
+  return "UNKNOWN"
+}
+
+function sendInvoiceErrorMessage(code: string, fallback: string): string {
+  switch (code) {
+    case "INVALID_PHONE":
+      return "Enter a valid WhatsApp number."
+    case "ORDER_NOT_FOUND":
+      return "Order not found. Refresh and try again."
+    case "PERMISSION_DENIED":
+      return "You are not allowed to send this invoice."
+    case "INVALID_REQUEST":
+      return "The invoice could not be sent. Please check the destination and try again."
+    case "NETWORK_ERROR":
+      return "Network problem. The invoice may or may not have been sent — refresh before retrying."
+    default:
+      return fallback || "Unable to send invoice. Please try again."
+  }
+}
+
+function toNullableString(v: unknown): string | null {
+  if (v === null || v === undefined) return null
+  const s = typeof v === "string" ? v : String(v)
+  const trimmed = s.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+/**
+ * Send an order invoice via the documented backend contract:
+ *   POST /api/saas/orders/<order_id>/send-invoice/
+ *   { "destination": "order" } | { "destination": "custom", "phone": "+974XXXXXXXX" }
+ *
+ * The backend remains the sole authority for phone normalization and for the
+ * final WhatsApp delivery. This function performs no retries: one click = one POST.
+ */
+export async function sendOrderInvoice(input: SendInvoiceInput): Promise<SendInvoiceResult> {
+  if (!USE_BACKEND_API) {
+    throw new SendInvoiceError(
+      "BACKEND_DISABLED",
+      "Backend API is disabled (VITE_USE_BACKEND_API=false). Cannot send invoice.",
+      0
+    )
+  }
+  const numericMatch = /(\d+)/.exec(String(input.orderId || ""))
+  const numericId = numericMatch ? numericMatch[1] : String(input.orderId || "0")
+
+  const body: Record<string, string> =
+    input.destination === "custom"
+      ? { destination: "custom", phone: String(input.phone ?? "").trim() }
+      : { destination: "order" }
+
+  let respRaw: unknown
+  try {
+    respRaw = await apiFetch<unknown>(
+      `/saas/orders/${encodeURIComponent(numericId)}/send-invoice/`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: body as any,
+      }
+    )
+  } catch (err) {
+    const anyErr = err as any
+    const status = Number(anyErr?.status ?? 0) || 0
+    const raw = anyErr?.responseBody
+    const code = extractSendInvoiceErrorCode(raw, status)
+    const uncertain = status === 0 || status >= 500 || code === "UNKNOWN"
+    throw new SendInvoiceError(
+      code,
+      sendInvoiceErrorMessage(code, anyErr?.message ?? ""),
+      status,
+      raw,
+      uncertain
+    )
+  }
+
+  const o = (respRaw && typeof respRaw === "object" ? respRaw : {}) as Record<string, unknown>
+  const nested =
+    o.data && typeof o.data === "object" ? (o.data as Record<string, unknown>) : o
+  const pick = (key: string): unknown => nested[key] ?? o[key]
+
+  if (o.ok === false) {
+    const code = extractSendInvoiceErrorCode(respRaw, 400)
+    throw new SendInvoiceError(code, sendInvoiceErrorMessage(code, ""), 400, respRaw, false)
+  }
+
+  const rawStatus = readBackendPaymentStatus(o)
+  return {
+    ok: true,
+    orderId: toNullableString(pick("orderId") ?? pick("order_id")),
+    orderNumber: toNullableString(pick("orderNumber") ?? pick("order_number")),
+    destination: toNullableString(pick("destination")),
+    maskedPhone: toNullableString(pick("maskedPhone") ?? pick("masked_phone")),
+    paymentStatus: rawStatus !== undefined ? derivePaymentStatus(rawStatus, null, null) : null,
+    sentAt: pick("sentAt") ?? pick("sent_at")
+      ? toDate((pick("sentAt") ?? pick("sent_at")) as string, null as unknown as Date) || null
+      : null,
+    sentBy: toNullableString(pick("sentBy") ?? pick("sent_by")),
+  }
 }
 
 export function mapApiOrderSummaryToWorkspaceOrder(api: ApiOrderSummary): DemoOrder {
