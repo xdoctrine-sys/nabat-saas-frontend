@@ -304,6 +304,9 @@ export async function patchBackendInvoiceSettings(
     }
   }
   const body = mapInvoiceUiToRaw(patch)
+  // Force A4: the online invoice must always be A4, regardless of the
+  // paper-size selector value held in local UI state.
+  body.paper_size = "A4"
   try {
     const raw = await apiFetch<SaasInvoiceSettingsRaw>(
       "/saas/settings/invoice/",
