@@ -55,7 +55,7 @@ export function SettingsPage() {
       id: "invoice",
       label: "Invoice Template",
       icon: FileText,
-      hint: "Company info, logo, PDF display options, thermal / A4",
+      hint: "Company info, logo, PDF display options, A4 invoice",
     },
     {
       id: "pwa",

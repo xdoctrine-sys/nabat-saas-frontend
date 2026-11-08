@@ -3,12 +3,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { DemoOrder, OrderStatus, PaymentStatus } from "@/data/demo-orders"
-import {
-  buildBackendSaasOrderInvoicePdfUrl,
-  openBackendInvoiceInNewTab,
-} from "@/services/api/invoice-settings"
 import { USE_BACKEND_API } from "@/services/api/client"
-import { isPaymentVerificationApproved } from "@/services/api/orders"
+import { fetchOrderDetail, isPaymentVerificationApproved } from "@/services/api/orders"
+// Facture A4 (210 × 297 mm) générée côté frontend — indépendante du PDF backend.
+import {
+  generateInvoicePdf,
+  downloadInvoicePdf,
+  openInvoicePdfInNewTab,
+  invoiceOrderFromDetail,
+} from "@/services/invoice-pdf"
 import { FileText, Download, CheckCircle2, Clock, AlertCircle } from "lucide-react"
 
 const statusVariant: Record<OrderStatus, "default" | "secondary" | "outline" | "destructive"> = {
@@ -106,15 +109,40 @@ export function OrderListItem({ order, selected, onSelect }: OrderListItemProps)
   const dateLabel = createdAt ? formatDateLabel(createdAt) : formatTimeOrFallback(order)
 
   const orderId = (order.id ?? order.orderNumber) as string | number
-  const invoicePdfUrl = buildBackendSaasOrderInvoicePdfUrl(orderId)
+  const [invoiceBusy, setInvoiceBusy] = React.useState<"view" | "download" | null>(null)
+
+  // Charge le détail complet de la commande puis génère la facture A4 côté frontend.
+  const openA4Invoice = React.useCallback(
+    async (mode: "view" | "download") => {
+      if (invoiceBusy) return
+      try {
+        setInvoiceBusy(mode)
+        const res = await fetchOrderDetail(String(orderId))
+        const detail = res?.detail
+        if (!detail) throw new Error("Order detail unavailable")
+        const invoice = await generateInvoicePdf(invoiceOrderFromDetail(detail))
+        if (mode === "download") {
+          downloadInvoicePdf(invoice.file)
+        } else {
+          openInvoicePdfInNewTab(invoice.file)
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        console.error("[invoice-list-item] failed", msg)
+      } finally {
+        setInvoiceBusy(null)
+      }
+    },
+    [invoiceBusy, orderId]
+  )
 
   const handleViewInvoice = (e: React.MouseEvent) => {
     e.stopPropagation()
-    openBackendInvoiceInNewTab(invoicePdfUrl)
+    void openA4Invoice("view")
   }
   const handleDownloadInvoice = (e: React.MouseEvent) => {
     e.stopPropagation()
-    openBackendInvoiceInNewTab(invoicePdfUrl)
+    void openA4Invoice("download")
   }
 
   return (
@@ -169,20 +197,22 @@ export function OrderListItem({ order, selected, onSelect }: OrderListItemProps)
             variant="outline"
             size="sm"
             onClick={handleViewInvoice}
+            disabled={invoiceBusy !== null}
             className="h-7 flex-1 px-2 text-[10.5px]"
           >
             <FileText className="mr-1 h-3 w-3" />
-            View Invoice
+            {invoiceBusy === "view" ? "Opening…" : "View Invoice"}
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={handleDownloadInvoice}
+            disabled={invoiceBusy !== null}
             className="h-7 flex-1 px-2 text-[10.5px]"
           >
             <Download className="mr-1 h-3 w-3" />
-            Download Invoice PDF
+            {invoiceBusy === "download" ? "Downloading…" : "Download Invoice PDF"}
           </Button>
         </div>
       ) : null}

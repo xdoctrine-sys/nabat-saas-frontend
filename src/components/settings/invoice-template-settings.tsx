@@ -32,17 +32,20 @@ import { cn } from "@/lib/utils"
 import {
   DEFAULT_INVOICE_SETTINGS,
   type InvoiceSettings,
-  type InvoicePaperSize,
 } from "@/settings/invoice-settings"
 import {
   getBackendInvoiceSettings,
   patchBackendInvoiceSettings,
-  buildBackendSettingsInvoicePreviewUrl,
-  buildBackendSaasOrderInvoicePdfUrl,
-  openBackendInvoiceInNewTab,
   hasBackendDemoValues,
 } from "@/services/api/invoice-settings"
-import { fetchOrdersList } from "@/services/api/orders"
+import { fetchOrdersList, fetchOrderDetail } from "@/services/api/orders"
+// Prévisualisation A4 générée côté frontend (210 × 297 mm) — même rendu que Print/Download.
+import {
+  generateInvoicePdf,
+  downloadInvoicePdf,
+  invoiceOrderFromDetail,
+  type InvoicePdfOrder,
+} from "@/services/invoice-pdf"
 import type { DemoOrder } from "@/data/demo-orders"
 import { USE_BACKEND_API, API_BASE_URL } from "@/services/api/client"
 import { useAuth } from "@/hooks/AuthContext"
@@ -182,7 +185,8 @@ export function InvoiceTemplateSettings() {
         }
       })
       if (!isMountedRef.current) return
-      setSettings(res.settings)
+      // Une ancienne config "80mm" persistée ne doit pas imposer le format thermique.
+      setSettings({ ...res.settings, paperSize: "A4" })
       setLogoUrl(res.logoUrl ?? null)
       if (res.endpointMissing) setEndpointMissing(true)
       if (res.error) setLoadErrorMsg(res.error)
@@ -209,43 +213,85 @@ export function InvoiceTemplateSettings() {
     }
   }, [])
 
-  /* -------- Preview PDF backend URL + console log URL (exigence #3 + #6) -------- */
-  const previewPdfSrc = React.useMemo(() => {
-    const endpoint = buildBackendSettingsInvoicePreviewUrl({
-      selectedOrderId: previewOrderId,
-    })
-    if (typeof console !== "undefined") {
-      try {
-        console.info("[invoice-settings] previewUrl=" + endpoint.replace(/_ts=\d+/, "_ts=<nonce>"))
-        console.info(
-          "[invoice-preview] source=backend order_id=" +
-            (previewOrderId != null ? String(previewOrderId) : "<none>")
-        )
-      } catch {
-        void 0
-      }
+  /* -------- Preview A4 (frontend) : même rendu que Print/Download -------- */
+  const [previewPdfUrl, setPreviewPdfUrl] = React.useState<string | null>(null)
+  const [previewBuilding, setPreviewBuilding] = React.useState(false)
+  const [previewError, setPreviewError] = React.useState<string | null>(null)
+
+  const buildPreviewOrder = React.useCallback(async (): Promise<InvoicePdfOrder> => {
+    if (previewOrderId != null && String(previewOrderId).trim().length > 0) {
+      const res = await fetchOrderDetail(String(previewOrderId))
+      if (res?.detail) return invoiceOrderFromDetail(res.detail)
     }
-    return endpoint
-    // previewNonce triggers re-render + memo recompute (cache bust).
+    return buildSampleInvoiceOrder()
+  }, [previewOrderId])
+
+  // Settings effectives de l'aperçu — toujours A4 (comme Print/Download).
+  const effectivePreviewSettings = React.useCallback(
+    (): InvoiceSettings => ({
+      ...settings,
+      paperSize: "A4",
+      logoDataUrl: settings.showLogo ? logoUrl ?? settings.logoDataUrl : settings.logoDataUrl,
+    }),
+    [settings, logoUrl]
+  )
+
+  const buildPreviewPdf = React.useCallback(async () => {
+    if (!USE_BACKEND_API || !hasSessionForApis) return
+    setPreviewBuilding(true)
+    setPreviewError(null)
+    try {
+      const order = await buildPreviewOrder()
+      const { blob } = await generateInvoicePdf(order, { settings: effectivePreviewSettings() })
+      const url = URL.createObjectURL(blob)
+      setPreviewPdfUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev)
+        return url
+      })
+      if (typeof console !== "undefined") {
+        try {
+          console.info(
+            "[invoice-preview] source=frontend format=A4 order_id=" +
+              (previewOrderId != null ? String(previewOrderId) : "<sample>")
+          )
+        } catch {
+          void 0
+        }
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setPreviewError(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      if (isMountedRef.current) setPreviewBuilding(false)
+    }
+  }, [hasSessionForApis, previewOrderId, buildPreviewOrder, effectivePreviewSettings])
+
+  React.useEffect(() => {
+    if (!hasSessionForApis || loading) return
+    const t = setTimeout(() => {
+      void buildPreviewPdf()
+    }, 350)
+    return () => clearTimeout(t)
+    // previewNonce force un rebuild manuel (bouton Reload).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewOrderId, previewNonce])
+  }, [buildPreviewPdf, hasSessionForApis, loading, previewNonce])
 
   const handleReloadPreview = React.useCallback(() => {
     setPreviewNonce(Date.now())
   }, [])
 
-  /* -------- Download PDF sample backend -------- */
+  /* -------- Download PDF sample (frontend A4) -------- */
   const handleDownloadSamplePdf = React.useCallback(async () => {
-    // Exigence #4: priorité 1 = commande sélectionnée -> URL /saas/orders/<id>/invoice.pdf
-    if (previewOrderId != null && String(previewOrderId).trim().length > 0) {
-      const url = buildBackendSaasOrderInvoicePdfUrl(previewOrderId)
-      openBackendInvoiceInNewTab(url)
-      return
+    try {
+      const order = await buildPreviewOrder()
+      const { file } = await generateInvoicePdf(order, { settings: effectivePreviewSettings() })
+      downloadInvoicePdf(file)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error("[invoice-preview] download failed", msg)
     }
-    // Fallback: settings preview endpoint sans order_id
-    const fallback = buildBackendSettingsInvoicePreviewUrl({ selectedOrderId: null })
-    openBackendInvoiceInNewTab(fallback)
-  }, [previewOrderId])
+  }, [buildPreviewOrder, effectivePreviewSettings])
 
   /* -------- Save: PATCH /saas/settings/invoice/ (Exigence #2 + #5) -------- */
   const handleSave = React.useCallback(async () => {
@@ -284,7 +330,7 @@ export function InvoiceTemplateSettings() {
       if (!isMountedRef.current) return
       if (res.endpointMissing) setEndpointMissing(true)
       if (res.saved) {
-        setSettings(res.settings)
+        setSettings({ ...res.settings, paperSize: "A4" })
         setLogoUrl(res.logoUrl ?? null)
         setLastSavedAt(new Date())
         setPreviewNonce(Date.now())
@@ -356,7 +402,7 @@ export function InvoiceTemplateSettings() {
               )}
             </Badge>
             <Badge variant="outline" className="text-[10.5px] bg-indigo-500/5 border-indigo-500/30 text-indigo-700 dark:text-indigo-300">
-              Invoice UI build: backend-pdf-v3
+              Invoice UI build: a4-frontend-v1
             </Badge>
             {USE_BACKEND_API ? null : (
               <Badge variant="outline" className="text-[10.5px]">
@@ -594,20 +640,9 @@ export function InvoiceTemplateSettings() {
               <Heading label="Paper & Color" />
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <Field label="Paper Size">
-                  <Select
-                    value={settings.paperSize}
-                    onValueChange={(v) =>
-                      patch({ paperSize: v as InvoicePaperSize })
-                    }
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="A4">A4</SelectItem>
-                      <SelectItem value="80mm">80mm Thermal</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <div className="flex h-9 items-center rounded-md border border-border bg-muted/40 px-3 text-sm text-muted-foreground">
+                    A4 (210 × 297 mm)
+                  </div>
                 </Field>
                 <Field label="Primary Color">
                   <div className="flex items-center gap-2">
@@ -799,10 +834,10 @@ export function InvoiceTemplateSettings() {
                 variant="outline"
                 className="border-emerald-500/40 bg-emerald-500/10 text-[10.5px] text-emerald-800 dark:text-emerald-300"
               >
-                Invoice preview source: Backend PDF / Real order #
+                Invoice preview source: A4 frontend PDF / Real order #
                 {previewOrderId != null && String(previewOrderId).trim().length > 0
                   ? String(previewOrderId)
-                  : "<backend default>"}
+                  : "<sample>"}
               </Badge>
             </div>
             <div className="flex items-center gap-1.5">
@@ -854,20 +889,32 @@ export function InvoiceTemplateSettings() {
                 Aucun localStorage demo utilisé.
               </div>
             </div>
-          ) : (
+          ) : previewError ? (
+            <div className="flex h-full min-h-[540px] flex-col items-center justify-center gap-2 px-4 text-[11.5px] text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+              <div className="font-semibold">Échec de la génération de l&apos;aperçu A4</div>
+              <div className="text-center max-w-[400px] leading-snug opacity-95">{previewError}</div>
+            </div>
+          ) : previewPdfUrl ? (
             <iframe
               ref={pdfPreviewRef}
-              title="Invoice Preview (backend real PDF)"
-              src={previewPdfSrc}
+              title="Invoice Preview (A4 frontend PDF)"
+              src={previewPdfUrl}
               className={cn(
                 "h-full w-full min-h-[540px] border-0 bg-background"
               )}
             />
+          ) : (
+            <div className="flex h-full min-h-[540px] flex-col gap-2 items-center justify-center text-xs text-muted-foreground p-4">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>
+                {previewBuilding ? "Génération de l'aperçu A4…" : "Préparation de l'aperçu A4…"}
+              </span>
+            </div>
           )}
         </div>
         <div className="text-[10.5px] text-muted-foreground px-1 pt-0.5 leading-snug">
-          Preview source: <span className="font-mono">{previewPdfSrc.replace(/_ts=\d+/, "_ts=<nonce>")}</span>
-          {" — credentials auto-inclus (session cookie .nabat.online SameSite=None Secure)."}
+          Preview: A4 (210 × 297 mm) — même générateur frontend que Print / Download (aucun PDF thermique).
         </div>
       </div>
     </div>
@@ -877,6 +924,47 @@ export function InvoiceTemplateSettings() {
 /* =========================================================
    Helpers
    ======================================================*/
+
+/** Commande d'exemple pour la prévisualisation A4 (aucune commande sélectionnée). */
+function buildSampleInvoiceOrder(): InvoicePdfOrder {
+  const lines = [
+    {
+      productId: "sample-1",
+      productName: "Oud Royal Eau de Parfum 100ml",
+      quantity: 1,
+      unitPrice: 320,
+      addons: [],
+      lineTotal: 320,
+    },
+    {
+      productId: "sample-2",
+      productName: "Nabat Signature Gift Box",
+      quantity: 2,
+      unitPrice: 145,
+      addons: [],
+      lineTotal: 290,
+    },
+  ]
+  const subtotal = 610
+  return {
+    orderNumber: "NB-1045",
+    customerName: "Sample Customer",
+    mobileNumber: "+974 5555 1234",
+    address: {
+      zone: null,
+      street: "Al Sadd Street",
+      buildingNumber: "12",
+      location: null,
+    },
+    lines,
+    subtotal,
+    selectedDiscount: null,
+    discountPercentage: 0,
+    discountAmount: 0,
+    total: subtotal,
+    createdAt: new Date(),
+  }
+}
 
 function Heading({ label }: { label: string }) {
   return (

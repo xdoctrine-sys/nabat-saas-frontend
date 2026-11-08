@@ -27,24 +27,19 @@ import type { OrderStatus, OrderPaymentVerification, PaymentStatus } from "@/dat
 import type { DeliveryAddress } from "@/services/demo-orders-create"
 import type { VerifyPaymentResult, SendInvoiceResult } from "@/services/api/orders"
 import { PAYMENT_METHOD_LABELS } from "@/data/demo-orders"
-// Exigence #4: jsPDF / generateInvoicePdf local frontend generator remplacé par backend PDF officiel.
+// Facture A4 générée côté frontend (210 × 297 mm) — plus de PDF backend au format thermique.
 import {
-  generateInvoicePdf as _legacyGenerateInvoicePdf,
-  printInvoicePdf as _legacyPrintInvoicePdf,
-  downloadInvoicePdf as _legacyDownloadInvoicePdf,
+  generateInvoicePdf,
+  downloadInvoicePdf,
+  openInvoicePdfInNewTab,
   type InvoicePdfResult,
 } from "@/services/invoice-pdf"
-import { shareInvoice, buildShareMessage, openWhatsAppWithMessage } from "@/services/share-invoice"
+import { shareInvoice } from "@/services/share-invoice"
 import type { DemoProduct, ProductCategory } from "@/data/demo-products"
 import type { OrderNote, CurrentUser, NoteType, StaffRole } from "@/lib/order-note-permissions"
 import { NOTE_TYPE_LABELS, STAFF_ROLE_LABELS } from "@/lib/order-note-permissions"
 import * as React from "react"
 import { useNavigate } from "react-router-dom"
-import { USE_BACKEND_API } from "@/services/api/client"
-import {
-  buildBackendOrderInvoiceUrl,
-  openBackendInvoiceInNewTab,
-} from "@/services/api/invoice-settings"
 
 export type UpdatedDraft = Pick<
   DemoOrderDetail,
@@ -357,43 +352,18 @@ export function OrderDetailsView({
   const getOrBuildInvoice = React.useCallback(async () => {
     const hit = cached.current
     if (hit && hit.filename.includes(order.orderNumber)) return hit
-    // Exigence #4: USE_BACKEND_API=true → pas de génération locale (jsPDF), stub minimal.
-    if (USE_BACKEND_API) {
-      const url = buildBackendOrderInvoiceUrl(order.id ?? order.orderNumber, {
-        useOrderNumber: typeof order.id === "undefined" || String(order.id).length === 0,
-      })
-      const stub: InvoicePdfResult = {
-        file: new File([""], `${order.orderNumber}-invoice.pdf`, { type: "application/pdf" }),
-        url,
-        filename: `${order.orderNumber}-invoice.pdf`,
-      }
-      cached.current = stub
-      return stub
-    }
-    const built = await _legacyGenerateInvoicePdf(draftAsOrderForInvoice)
+    // Facture A4 (210 × 297 mm) générée côté frontend — independante du PDF backend.
+    const built = await generateInvoicePdf(draftAsOrderForInvoice)
     cached.current = built
     return built
-  }, [draftAsOrderForInvoice, order.id, order.orderNumber])
+  }, [draftAsOrderForInvoice, order.orderNumber])
 
   const handlePrint = React.useCallback(async () => {
     try {
       setBusy((b) => ({ ...b, print: true }))
-      let inv: InvoicePdfResult
-      if (USE_BACKEND_API) {
-        // Exigence #6: pas de génération frontend → ouvre backend URL PDF officiel.
-        const url = buildBackendOrderInvoiceUrl(order.id ?? order.orderNumber, {
-          useOrderNumber: typeof order.id === "undefined" || String(order.id).length === 0,
-        })
-        openBackendInvoiceInNewTab(url)
-        inv = {
-          file: new File([""], `${order.orderNumber}-invoice.pdf`, { type: "application/pdf" }),
-          url,
-          filename: `${order.orderNumber}-invoice.pdf`,
-        }
-      } else {
-        inv = await getOrBuildInvoice()
-        _legacyPrintInvoicePdf(inv.file)
-      }
+      const inv: InvoicePdfResult = await getOrBuildInvoice()
+      // "View Invoice" → ouvre le PDF A4 généré dans un nouvel onglet.
+      openInvoicePdfInNewTab(inv.file)
       push({
         type: "invoice_printed",
         title: "Invoice printed",
@@ -407,27 +377,13 @@ export function OrderDetailsView({
     } finally {
       setBusy((b) => ({ ...b, print: false }))
     }
-  }, [getOrBuildInvoice, order.id, order.orderNumber, push])
+  }, [getOrBuildInvoice, order.orderNumber, push])
 
   const handleDownload = React.useCallback(async () => {
     try {
       setBusy((b) => ({ ...b, download: true }))
-      let inv: InvoicePdfResult
-      if (USE_BACKEND_API) {
-        // Exigence #6: window.open backend URL officiel.
-        const url = buildBackendOrderInvoiceUrl(order.id ?? order.orderNumber, {
-          useOrderNumber: typeof order.id === "undefined" || String(order.id).length === 0,
-        })
-        openBackendInvoiceInNewTab(url)
-        inv = {
-          file: new File([""], `${order.orderNumber}-invoice.pdf`, { type: "application/pdf" }),
-          url,
-          filename: `${order.orderNumber}-invoice.pdf`,
-        }
-      } else {
-        inv = await getOrBuildInvoice()
-        _legacyDownloadInvoicePdf(inv.file)
-      }
+      const inv: InvoicePdfResult = await getOrBuildInvoice()
+      downloadInvoicePdf(inv.file)
       push({
         type: "invoice_downloaded",
         title: "Invoice downloaded",
@@ -441,22 +397,14 @@ export function OrderDetailsView({
     } finally {
       setBusy((b) => ({ ...b, download: false }))
     }
-  }, [getOrBuildInvoice, order.id, order.orderNumber, push])
+  }, [getOrBuildInvoice, order.orderNumber, push])
 
   const handleShare = React.useCallback(async () => {
     try {
       setBusy((b) => ({ ...b, share: true }))
-      if (USE_BACKEND_API) {
-        // Exigence #6: pas de génération frontend blob, fallback share URL backend + message.
-        const url = buildBackendOrderInvoiceUrl(order.id ?? order.orderNumber, {
-          useOrderNumber: typeof order.id === "undefined" || String(order.id).length === 0,
-        })
-        const msg = buildShareMessage(draftAsOrderForInvoice)
-        openWhatsAppWithMessage(msg + "\n\nPDF: " + url)
-      } else {
-        const inv = await getOrBuildInvoice()
-        await shareInvoice({ order: draftAsOrderForInvoice, pdfFile: inv.file })
-      }
+      const inv = await getOrBuildInvoice()
+      // Web Share (fichier A4) puis fallback WhatsApp + téléchargement du PDF.
+      await shareInvoice({ order: draftAsOrderForInvoice, pdfFile: inv.file })
       push({
         type: "invoice_shared",
         title: "Invoice shared",
@@ -470,7 +418,7 @@ export function OrderDetailsView({
     } finally {
       setBusy((b) => ({ ...b, share: false }))
     }
-  }, [draftAsOrderForInvoice, getOrBuildInvoice, order.id, order.orderNumber, push])
+  }, [draftAsOrderForInvoice, getOrBuildInvoice, order.orderNumber, push])
 
   const beginEdit = () => {
     setSnapshot(cloneSnapshot(order))

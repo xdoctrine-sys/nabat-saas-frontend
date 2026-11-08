@@ -1,6 +1,9 @@
 import jsPDF from "jspdf"
 import type { CreatedOrder } from "@/services/demo-orders-create"
+import type { DemoOrderDetail } from "@/data/demo-order-details"
 import { DEMO_QATAR_ZONES } from "@/data/demo-qatar-zones"
+import { USE_BACKEND_API } from "@/services/api/client"
+import { getBackendInvoiceSettings } from "@/services/api/invoice-settings"
 import {
   DEFAULT_INVOICE_SETTINGS,
   getInvoiceSettings,
@@ -9,8 +12,7 @@ import {
 
 const pad = (n: number): string => (n < 10 ? `0${n}` : String(n))
 
-export const formatQarNumber = (v: number): string =>
-  `QAR ${v.toFixed(2)}`
+export const formatQarNumber = (v: number): string => `QAR ${v.toFixed(2)}`
 
 const resolveZoneLabel = (value: string | null | undefined): string | null => {
   if (!value) return null
@@ -26,23 +28,22 @@ const formatDateLong = (d: Date): string => {
   return `${dd}/${mm}/${yyyy} ${hh}:${mi}`
 }
 
-const PAGE_W_A4 = 210
-const PAGE_W_THERMAL = 80
-const MARGIN_A4 = 18
-const MARGIN_THERMAL = 6
+/* =========================================================
+   A4 ONLY — 210 × 297 mm.
+   The previous thermal (58/80 mm) branch has been removed:
+   the invoice document is always generated on a real A4 page,
+   regardless of any stored paper_size preference.
+   ======================================================*/
+const PAGE_W = 210
+const PAGE_H = 297
+const MARGIN = 15
+const CONTENT_W = PAGE_W - MARGIN * 2
+const BOTTOM_LIMIT = PAGE_H - 30
 
-const _CONTENT_W_A4 = PAGE_W_A4 - MARGIN_A4 * 2
-void _CONTENT_W_A4
-
-const drawLine = (
-  doc: jsPDF,
-  y: number,
-  pageW: number,
-  margin: number
-) => {
-  doc.setLineWidth(0.2)
-  doc.setDrawColor(170)
-  doc.line(margin, y, pageW - margin, y)
+export interface InvoicePdfOrder extends CreatedOrder {
+  /** Optional VAT — the row is rendered only when a rate > 0 is provided. */
+  vatPercentage?: number | null
+  vatAmount?: number | null
 }
 
 export interface InvoicePdfResult {
@@ -56,6 +57,31 @@ export function buildInvoiceFilename(order: CreatedOrder): string {
   return `Nabat-Invoice-${order.orderNumber}.pdf`
 }
 
+/** Adapts a workspace order detail into the shape consumed by the PDF generator. */
+export function invoiceOrderFromDetail(detail: DemoOrderDetail): InvoicePdfOrder {
+  return {
+    id: detail.id,
+    orderNumber: detail.orderNumber,
+    customerName: detail.customerName,
+    mobileNumber: detail.mobileNumber,
+    address: detail.address,
+    lines: detail.lines.map((l) => ({
+      productId: l.productId,
+      productName: l.productName,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      addons: l.addons,
+      lineTotal: l.lineTotal,
+    })),
+    subtotal: detail.subtotal,
+    selectedDiscount: null,
+    discountPercentage: detail.discountPercentage,
+    discountAmount: detail.discountAmount,
+    total: detail.total,
+    createdAt: detail.createdAt,
+  }
+}
+
 const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
   const clean = hex.replace("#", "").trim()
   const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean
@@ -63,241 +89,299 @@ const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
 }
 
+/* =========================================================
+   Settings resolution
+   ---------------------------------------------------------
+   Company identity (name/address/phone/logo) lives in the
+   backend invoice settings. We resolve it once per session and
+   fall back to local/default settings when unavailable.
+   ======================================================*/
+
+let backendSettingsPromise: Promise<InvoiceSettings | null> | null = null
+
+async function loadImageAsDataUrl(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { credentials: "include" })
+    if (!res.ok) return null
+    const blob = await res.blob()
+    if (!blob.type.startsWith("image/")) return null
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null)
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return null
+  }
+}
+
+async function loadBackendInvoiceSettings(): Promise<InvoiceSettings | null> {
+  if (!USE_BACKEND_API) return null
+  try {
+    const res = await getBackendInvoiceSettings()
+    if (!res || res.demoFallback || !res.settings) return null
+    // The invoice is always A4, whatever paper_size the backend stored.
+    const merged: InvoiceSettings = { ...res.settings, paperSize: "A4" }
+    if (merged.showLogo && !merged.logoDataUrl && res.logoUrl) {
+      const dataUrl = await loadImageAsDataUrl(res.logoUrl)
+      if (dataUrl) merged.logoDataUrl = dataUrl
+    }
+    return merged
+  } catch {
+    return null
+  }
+}
+
+export async function resolveInvoiceSettings(): Promise<InvoiceSettings> {
+  const local: InvoiceSettings = { ...getInvoiceSettings(), paperSize: "A4" }
+  if (!USE_BACKEND_API) return local
+  if (!backendSettingsPromise) {
+    backendSettingsPromise = loadBackendInvoiceSettings()
+  }
+  const backend = await backendSettingsPromise
+  return backend ?? { ...DEFAULT_INVOICE_SETTINGS, ...local, paperSize: "A4" }
+}
+
+/* =========================================================
+   A4 invoice generator
+   ======================================================*/
+
 export async function generateInvoicePdf(
-  order: CreatedOrder,
+  order: InvoicePdfOrder,
   options?: { settings?: InvoiceSettings }
 ): Promise<InvoicePdfResult> {
-  const settings: InvoiceSettings = options?.settings ?? getInvoiceSettings()
-  const isThermal = settings.paperSize === "80mm"
-  const pageW: number = isThermal ? PAGE_W_THERMAL : PAGE_W_A4
-  const margin: number = isThermal ? MARGIN_THERMAL : MARGIN_A4
-  const format: "a4" | [number, number] = isThermal ? [80, 200] : "a4"
-  const doc = new jsPDF({ unit: "mm", format, compress: true })
-  if (isThermal) {
-    doc.deletePage(1)
-    doc.addPage([80, 297], "portrait")
-  }
-  doc.setFont("helvetica", "normal")
-  const primaryRgb = hexToRgb(settings.primaryColor || DEFAULT_INVOICE_SETTINGS.primaryColor)
-  let y = margin
-  const rightX = pageW - margin
+  const settings = options?.settings ?? (await resolveInvoiceSettings())
+  const primary = hexToRgb(settings.primaryColor || DEFAULT_INVOICE_SETTINGS.primaryColor)
+  const company = (settings.companyName || DEFAULT_INVOICE_SETTINGS.companyName).trim()
+  const title = (settings.invoiceTitle || DEFAULT_INVOICE_SETTINGS.invoiceTitle).trim()
+  const prefix = settings.invoicePrefix ?? DEFAULT_INVOICE_SETTINGS.invoicePrefix
+  const invoiceNo = `${prefix}${order.orderNumber.replace(/^[A-Z]{2,}-/i, "")}`
 
+  // Always a real A4 page (210 × 297 mm) — never a thermal template.
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true })
+  doc.setFont("helvetica", "normal")
+
+  const rightX = PAGE_W - MARGIN
+
+  /* ---------- Header: company (left) + invoice identity (right) ---------- */
+  let leftY = MARGIN
   if (settings.showLogo && settings.logoDataUrl) {
     try {
-      const format = settings.logoDataUrl.startsWith("data:image/png") ? "PNG" : "JPEG"
-      doc.addImage(settings.logoDataUrl, format, margin, y - 4, isThermal ? 20 : 32, isThermal ? 12 : 18)
-      if (isThermal) y += 10
-      y += 4
+      const fmt = settings.logoDataUrl.startsWith("data:image/png") ? "PNG" : "JPEG"
+      doc.addImage(settings.logoDataUrl, fmt, MARGIN, leftY, 36, 16)
+      leftY += 20
     } catch {
-      /* skip invalid logo */
+      /* invalid logo — skip */
     }
   }
 
   doc.setFont("helvetica", "bold")
-  doc.setFontSize(isThermal ? 14 : 20)
-  doc.setTextColor(primaryRgb.r, primaryRgb.g, primaryRgb.b)
-  doc.text(settings.companyName || DEFAULT_INVOICE_SETTINGS.companyName, margin, y)
-  if (settings.companyNameArabic) {
-    doc.setFontSize(isThermal ? 10 : 12)
-    doc.text(settings.companyNameArabic, margin + 50, y)
-  }
-  y += isThermal ? 5 : 6
+  doc.setFontSize(17)
+  doc.setTextColor(primary.r, primary.g, primary.b)
+  doc.text(company, MARGIN, leftY + 5)
+  leftY += 9
 
   doc.setFont("helvetica", "normal")
-  doc.setFontSize(isThermal ? 7 : 9)
-  doc.setTextColor(90)
-  const meta = [settings.address, settings.phone, settings.email, settings.website].filter(Boolean)
-  for (const line of meta.slice(0, isThermal ? 2 : 4)) {
-    doc.text(line, margin, y)
-    y += isThermal ? 2.2 : 2
+  doc.setFontSize(8.5)
+  doc.setTextColor(105)
+  const companyMeta = [settings.address, settings.phone, settings.email, settings.website].filter(
+    (v): v is string => typeof v === "string" && v.trim().length > 0
+  )
+  for (const line of companyMeta) {
+    doc.text(line, MARGIN, leftY + 3)
+    leftY += 4
   }
-  y += 2
 
   doc.setFont("helvetica", "bold")
-  doc.setFontSize(isThermal ? 11 : 14)
-  doc.setTextColor(20)
-  doc.text(settings.invoiceTitle || DEFAULT_INVOICE_SETTINGS.invoiceTitle, rightX, margin + (isThermal ? 2 : 4), { align: "right" })
-  y += isThermal ? 6 : 8
+  doc.setFontSize(24)
+  doc.setTextColor(primary.r, primary.g, primary.b)
+  doc.text(title.toUpperCase(), rightX, MARGIN + 8, { align: "right" })
 
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 4 : 6
-
-  doc.setFontSize(isThermal ? 8 : 10)
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(80)
-  const orderHeaderLeft = margin
-  const orderHeaderMid = margin + (isThermal ? 24 : 80)
-  if (settings.showOrderNumber) doc.text("Order Number", orderHeaderLeft, y)
-  if (settings.showOrderDate) doc.text("Date", orderHeaderMid, y)
-  y += isThermal ? 2.6 : 4
-
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(20)
-  doc.setFontSize(isThermal ? 9 : 12)
-  if (settings.showOrderNumber) doc.text((settings.invoicePrefix || "") + order.orderNumber.replace(/^[A-Z]{2,}-/i, ""), orderHeaderLeft, y)
   doc.setFont("helvetica", "normal")
-  doc.setFontSize(isThermal ? 8 : 10)
-  if (settings.showOrderDate) doc.text(formatDateLong(order.createdAt), orderHeaderMid, y)
-  y += isThermal ? 4.4 : 8
-
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 3.6 : 7
-
-  doc.setFontSize(isThermal ? 8 : 10)
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(80)
-  doc.text("CUSTOMER", margin, y)
-  y += isThermal ? 2.6 : 5
-
-  doc.setFont("helvetica", "bold")
-  doc.setTextColor(20)
-  doc.text(order.customerName, margin, y)
-  y += isThermal ? 2.6 : 5
-  doc.setFont("helvetica", "normal")
-  doc.setTextColor(40)
-  if (settings.showCustomerMobile) doc.text(`Mobile: ${order.mobileNumber}`, margin, y)
-  y += isThermal ? 4 : 8
-
-  if (settings.showDeliveryAddress) {
-    doc.setFont("helvetica", "bold")
-    doc.setTextColor(80)
-    doc.text("DELIVERY ADDRESS", margin, y)
-    y += isThermal ? 2.6 : 5
-
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(40)
-    const zoneLabel = resolveZoneLabel(order.address.zone)
-    const lines: string[] = []
-    if (zoneLabel) lines.push(`Zone: ${zoneLabel}`)
-    if (order.address.street) lines.push(`Street: ${order.address.street}`)
-    if (order.address.buildingNumber) lines.push(`Building No.: ${order.address.buildingNumber}`)
-    if (
-      order.address.location?.locationLabel ||
-      (order.address.location?.latitude != null &&
-        order.address.location?.longitude != null)
-    ) {
-      const label =
-        order.address.location.locationLabel ||
-        `${order.address.location.latitude?.toFixed(5)}, ${order.address.location.longitude?.toFixed(5)}`
-      lines.push(`Location: ${label}`)
-    }
-    if (lines.length === 0) lines.push("No address details provided.")
-    for (const l of lines) {
-      doc.text(l, margin, y)
-      y += isThermal ? 2.6 : 5
-    }
-  }
-  y += isThermal ? 3.2 : 6
-
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 3.6 : 7
-
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(isThermal ? 8 : 10)
-  doc.setTextColor(80)
-  doc.text("ITEMS", margin, y)
-  y += isThermal ? 2.6 : 6
-
-  doc.setFontSize(isThermal ? 7 : 9)
-  doc.setFont("helvetica", "bold")
+  doc.setFontSize(10)
   doc.setTextColor(60)
-  const colProduct = margin
-  const colQty = margin + (isThermal ? 36 : 100)
-  const colUnit = margin + (isThermal ? 50 : 122)
-  const colTotal = rightX
-
-  doc.text("Product", colProduct, y)
-  doc.text("Qty", colQty, y, { align: "right" })
-  doc.text("Unit", colUnit, y, { align: "right" })
-  doc.text("Total", colTotal, y, { align: "right" })
-  y += isThermal ? 1.8 : 3
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 2.4 : 4
-
-  doc.setFont("helvetica", "normal")
-  doc.setTextColor(20)
-  for (const line of order.lines) {
-    if (y > (isThermal ? 250 : 260)) {
-      doc.addPage()
-      y = margin + (isThermal ? 4 : 6)
-    }
-    doc.setFont("helvetica", "bold")
-    doc.text(line.productName, colProduct, y)
-    y += isThermal ? 2.6 : 5
-    if (line.addons.length > 0) {
-      for (const a of line.addons) {
-        doc.setFont("helvetica", "italic")
-        doc.setTextColor(70)
-        doc.text(`+ ${a.productName}`, colProduct + 1.5, y)
-        doc.setTextColor(20)
-        y += isThermal ? 2.6 : 5
-      }
-    }
-    doc.setFont("helvetica", "normal")
-    doc.text(String(line.quantity), colQty, y, { align: "right" })
-    doc.text(formatQarNumber(line.unitPrice), colUnit, y, { align: "right" })
-    doc.text(formatQarNumber(line.lineTotal), colTotal, y, { align: "right" })
-    y += isThermal ? 3.6 : 7
+  doc.text(invoiceNo, rightX, MARGIN + 14.5, { align: "right" })
+  doc.setFontSize(9)
+  doc.setTextColor(115)
+  if (settings.showOrderDate) {
+    doc.text(`Date: ${formatDateLong(order.createdAt)}`, rightX, MARGIN + 19.5, { align: "right" })
   }
 
-  y += 1
-  if (y > (isThermal ? 245 : 255)) {
-    doc.addPage()
-    y = margin + 6
-  }
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 3.2 : 6
+  let y = Math.max(leftY, MARGIN + 22) + 4
+  doc.setDrawColor(primary.r, primary.g, primary.b)
+  doc.setLineWidth(0.7)
+  doc.line(MARGIN, y, rightX, y)
+  y += 8
 
-  const summaryRight = rightX
-  const labelX = rightX - (isThermal ? 40 : 80)
-
-  doc.setFontSize(isThermal ? 8 : 10)
-  doc.setFont("helvetica", "normal")
-  doc.setTextColor(60)
-  doc.text("Subtotal", labelX, y)
-  doc.setTextColor(20)
-  doc.text(formatQarNumber(order.subtotal), summaryRight, y, {
-    align: "right",
-  })
-  y += isThermal ? 3.2 : 6
-
-  if (settings.showDiscount && order.discountPercentage > 0) {
-    doc.setTextColor(60)
-    doc.text(
-      `Discount ${order.discountPercentage}%`,
-      labelX,
-      y
-    )
-    doc.setTextColor(primaryRgb.r, primaryRgb.g, primaryRgb.b)
-    doc.text(`— ${formatQarNumber(order.discountAmount)}`, summaryRight, y, {
-      align: "right",
-    })
-    y += isThermal ? 3.2 : 6
-  }
-
-  drawLine(doc, y, pageW, margin)
-  y += isThermal ? 3.2 : 6
-
+  /* ---------- Bill to ---------- */
   doc.setFont("helvetica", "bold")
-  doc.setFontSize(isThermal ? 10 : 12)
-  doc.setTextColor(20)
-  doc.text("TOTAL", labelX, y)
-  doc.setTextColor(primaryRgb.r, primaryRgb.g, primaryRgb.b)
-  doc.text(formatQarNumber(order.total), summaryRight, y, { align: "right" })
-
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(isThermal ? 7 : 9)
+  doc.setFontSize(8.5)
   doc.setTextColor(120)
+  doc.text("BILL TO", MARGIN, y)
+  y += 5
+
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(11.5)
+  doc.setTextColor(20)
+  doc.text(order.customerName || "—", MARGIN, y)
+  y += 5.5
+
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(9.5)
+  doc.setTextColor(60)
+  if (settings.showCustomerMobile && order.mobileNumber) {
+    doc.text(`Mobile: ${order.mobileNumber}`, MARGIN, y)
+    y += 4.6
+  }
+  if (settings.showDeliveryAddress) {
+    const addr = order.address
+    const zone = resolveZoneLabel(addr.zone)
+    const addrLines: string[] = []
+    if (zone) addrLines.push(`Zone: ${zone}`)
+    if (addr.street) addrLines.push(`Street: ${addr.street}`)
+    if (addr.buildingNumber) addrLines.push(`Building No.: ${addr.buildingNumber}`)
+    const loc = addr.location
+    if (loc?.locationLabel || (loc?.latitude != null && loc?.longitude != null)) {
+      addrLines.push(
+        `Location: ${loc.locationLabel || `${loc.latitude?.toFixed(5)}, ${loc.longitude?.toFixed(5)}`}`
+      )
+    }
+    for (const line of addrLines) {
+      doc.text(line, MARGIN, y)
+      y += 4.4
+    }
+  }
+  y += 4
+
+  /* ---------- Items table ---------- */
+  const colDescX = MARGIN + 3
+  const colQtyX = MARGIN + CONTENT_W - 60
+  const colUnitX = MARGIN + CONTENT_W - 32
+  const colTotalX = MARGIN + CONTENT_W - 3
+  const nameWidth = colQtyX - colDescX - 6
+
+  const drawTableHeader = () => {
+    doc.setFillColor(primary.r, primary.g, primary.b)
+    doc.rect(MARGIN, y, CONTENT_W, 9, "F")
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(8.5)
+    doc.setTextColor(255, 255, 255)
+    doc.text("DESCRIPTION", colDescX, y + 6)
+    doc.text("QTY", colQtyX, y + 6, { align: "center" })
+    doc.text("UNIT PRICE", colUnitX, y + 6, { align: "right" })
+    doc.text("AMOUNT", colTotalX, y + 6, { align: "right" })
+    y += 9
+  }
+  drawTableHeader()
+
+  order.lines.forEach((line, idx) => {
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(9.5)
+    const nameLines = doc.splitTextToSize(line.productName || "—", nameWidth) as string[]
+    const addonCount = line.addons?.length ?? 0
+    const rowH = 4 + nameLines.length * 4.4 + addonCount * 4.2 + 3
+    if (y + rowH > BOTTOM_LIMIT) {
+      doc.addPage()
+      y = MARGIN
+      drawTableHeader()
+    }
+    if (idx % 2 === 1) {
+      doc.setFillColor(246, 247, 249)
+      doc.rect(MARGIN, y, CONTENT_W, rowH, "F")
+    }
+
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(9.5)
+    doc.setTextColor(25)
+    let cursorY = y + 5.4
+    for (const nl of nameLines) {
+      doc.text(nl, colDescX, cursorY)
+      cursorY += 4.4
+    }
+    for (const a of line.addons ?? []) {
+      doc.setFont("helvetica", "italic")
+      doc.setFontSize(8)
+      doc.setTextColor(125)
+      doc.text(`+ ${a.productName}`, colDescX + 2, cursorY)
+      cursorY += 4.2
+    }
+
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(9.5)
+    doc.setTextColor(25)
+    doc.text(String(line.quantity), colQtyX, y + 5.4, { align: "center" })
+    doc.text(formatQarNumber(line.unitPrice), colUnitX, y + 5.4, { align: "right" })
+    doc.setFont("helvetica", "bold")
+    doc.text(formatQarNumber(line.lineTotal), colTotalX, y + 5.4, { align: "right" })
+
+    doc.setDrawColor(228, 231, 234)
+    doc.setLineWidth(0.1)
+    doc.line(MARGIN, y + rowH, MARGIN + CONTENT_W, y + rowH)
+    y += rowH
+  })
+
+  /* ---------- Totals ---------- */
+  y += 8
+  const boxW = 78
+  const labelX = MARGIN + CONTENT_W - boxW
+  const valueX = MARGIN + CONTENT_W
+
+  if (y > BOTTOM_LIMIT - 40) {
+    doc.addPage()
+    y = MARGIN + 10
+  }
+
+  const drawTotalRow = (label: string, value: string, emphasize = false) => {
+    doc.setFont("helvetica", emphasize ? "bold" : "normal")
+    doc.setFontSize(emphasize ? 12 : 9.5)
+    if (emphasize) {
+      doc.setTextColor(20)
+      doc.text(label, labelX, y)
+      doc.setTextColor(primary.r, primary.g, primary.b)
+      doc.setFontSize(14)
+      doc.text(value, valueX, y, { align: "right" })
+      return
+    }
+    doc.setTextColor(95)
+    doc.text(label, labelX, y)
+    doc.setTextColor(20)
+    doc.text(value, valueX, y, { align: "right" })
+    y += 6.4
+  }
+
+  drawTotalRow("Subtotal", formatQarNumber(order.subtotal))
+  if (settings.showDiscount && order.discountPercentage > 0) {
+    drawTotalRow(`Discount (${order.discountPercentage}%)`, `- ${formatQarNumber(order.discountAmount)}`)
+  }
+  const vatPct = Number(order.vatPercentage ?? 0)
+  if (Number.isFinite(vatPct) && vatPct > 0) {
+    const base = order.subtotal - order.discountAmount
+    const vatAmt = order.vatAmount != null ? order.vatAmount : (base * vatPct) / 100
+    drawTotalRow(`VAT (${vatPct}%)`, formatQarNumber(vatAmt))
+  }
+
+  doc.setDrawColor(primary.r, primary.g, primary.b)
+  doc.setLineWidth(0.5)
+  doc.line(labelX, y - 2, valueX, y - 2)
+  y += 5
+  drawTotalRow("TOTAL", formatQarNumber(order.total), true)
+
+  /* ---------- Footer ---------- */
   const pageCount = doc.getNumberOfPages()
-  const footerMain = [settings.footerText, settings.footerTextArabic].filter(Boolean).join(" · ") || `Thank you for choosing NABAT.`
+  const footer =
+    (settings.footerText || DEFAULT_INVOICE_SETTINGS.footerText).trim() ||
+    "Thank you for your business."
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i)
-    doc.text(
-      `${footerMain}${isThermal ? "" : ` — Page ${i} / ${pageCount}`}`,
-      pageW / 2,
-      isThermal ? 290 : 292,
-      { align: "center" }
-    )
+    doc.setDrawColor(230, 232, 235)
+    doc.setLineWidth(0.2)
+    doc.line(MARGIN, PAGE_H - 18, rightX, PAGE_H - 18)
+    doc.setFont("helvetica", "normal")
+    doc.setFontSize(8)
+    doc.setTextColor(130)
+    doc.text(footer, PAGE_W / 2, PAGE_H - 13, { align: "center" })
+    doc.text(`Page ${i} / ${pageCount}`, PAGE_W / 2, PAGE_H - 8.5, { align: "center" })
   }
 
   const blob = doc.output("blob")
@@ -306,6 +390,10 @@ export async function generateInvoicePdf(
 
   return { blob, file, filename, mime: "application/pdf" }
 }
+
+/* =========================================================
+   Output helpers
+   ======================================================*/
 
 export function downloadInvoicePdf(file: File): void {
   const url = URL.createObjectURL(file)
@@ -318,6 +406,16 @@ export function downloadInvoicePdf(file: File): void {
     a.remove()
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+}
+
+/** Opens the generated A4 PDF in a new tab (user can read/print from there). */
+export function openInvoicePdfInNewTab(file: File): void {
+  const url = URL.createObjectURL(file)
+  try {
+    window.open(url, "_blank", "noopener,noreferrer")
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 120_000)
   }
 }
 
