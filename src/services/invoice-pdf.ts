@@ -276,11 +276,16 @@ export async function generateInvoicePdf(
   drawTableHeader()
 
   order.lines.forEach((line, idx) => {
+    // Produit principal + add-ons sur une seule ligne de description, séparés par " + ".
+    const description = [line.productName || "—", ...(line.addons ?? []).map((a) => a.productName)]
+      .map((s) => String(s ?? "").trim())
+      .filter((s) => s.length > 0)
+      .join(" + ")
     doc.setFont("helvetica", "bold")
     doc.setFontSize(9.5)
-    const nameLines = doc.splitTextToSize(line.productName || "—", nameWidth) as string[]
-    const addonCount = line.addons?.length ?? 0
-    const rowH = 4 + nameLines.length * 4.4 + addonCount * 4.2 + 3
+    // Retour à la ligne automatique dans la cellule DESCRIPTION si nécessaire.
+    const descLines = doc.splitTextToSize(description || "—", nameWidth) as string[]
+    const rowH = 4.5 + descLines.length * 4.4 + 3
     if (y + rowH > BOTTOM_LIMIT) {
       doc.addPage()
       y = MARGIN
@@ -295,16 +300,9 @@ export async function generateInvoicePdf(
     doc.setFontSize(9.5)
     doc.setTextColor(25)
     let cursorY = y + 5.4
-    for (const nl of nameLines) {
-      doc.text(nl, colDescX, cursorY)
+    for (const dl of descLines) {
+      doc.text(dl, colDescX, cursorY)
       cursorY += 4.4
-    }
-    for (const a of line.addons ?? []) {
-      doc.setFont("helvetica", "italic")
-      doc.setFontSize(8)
-      doc.setTextColor(125)
-      doc.text(`+ ${a.productName}`, colDescX + 2, cursorY)
-      cursorY += 4.2
     }
 
     doc.setFont("helvetica", "normal")
